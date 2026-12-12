@@ -866,6 +866,17 @@ void HeisenBoxProcessor::setStateInformation (const void* data, int size)
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             apvts.replaceState (tree);
+
+            // push every value explicitly: replaceState skips parameters whose stored (denormalised)
+            // value did not change, which can leave e.g. a bool at an in-between normalised value
+            for (auto* prm : getParameters())
+                if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+                {
+                    auto child = tree.getChildWithProperty ("id", rp->paramID);
+                    const float target = child.isValid() && child.hasProperty ("value")
+                                             ? rp->convertTo0to1 ((float) child["value"]) : rp->getDefaultValue();
+                    if (rp->getValue() != target) rp->setValueNotifyingHost (target);
+                }
             presets.setCurrent (tree.getProperty ("presetName", "Init").toString(),
                                 tree.getProperty ("presetCategory", "OTHER").toString(),
                                 (bool) tree.getProperty ("presetUser", false),

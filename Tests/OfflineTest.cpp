@@ -181,6 +181,32 @@ int main (int argc, char** argv)
         if (! ok) ++failures;
     }
 
+    // 3b) pluginval-style state restoration with in-between values on bool/choice parameters
+    {
+        Random rnd (7);
+        for (auto* prm : p.getParameters()) prm->setValueNotifyingHost (rnd.nextFloat());
+        MemoryBlock mb; p.getStateInformation (mb);
+        Array<float> saved;
+        for (auto* prm : p.getParameters()) saved.add (prm->getValue());
+        for (auto* prm : p.getParameters()) prm->setValueNotifyingHost (rnd.nextFloat());
+        p.setStateInformation (mb.getData(), (int) mb.getSize());
+        int bad = 0;
+        for (int k = 0; k < p.getParameters().size(); ++k)
+        {
+            auto* prm = p.getParameters()[k];
+            // compare like pluginval: restored value vs. the value of the saved denormalised state
+            auto* rp = dynamic_cast<RangedAudioParameter*> (prm);
+            const float expected = rp->convertTo0to1 (rp->convertFrom0to1 (saved[k]));
+            if (std::abs (prm->getValue() - expected) > 0.01f)
+            {
+                if (bad < 3) std::printf ("   %s: saved %.3f restored %.3f\n", rp->paramID.toRawUTF8(), saved[k], prm->getValue());
+                ++bad;
+            }
+        }
+        std::printf ("[%s] state restoration with random values (%d mismatches)\n", bad == 0 ? " OK " : "FAIL", bad);
+        if (bad != 0) ++failures;
+    }
+
     // 4) state round trip
     {
         p.presets.loadFactory (5);
