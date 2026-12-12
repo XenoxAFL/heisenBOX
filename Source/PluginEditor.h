@@ -8,16 +8,17 @@ class HeisenBoxEditor : public juce::AudioProcessorEditor,
                           private juce::Timer
 {
 public:
-    static constexpr int kW = 1320, kH = 1112;
+    static constexpr int kW = 1320, kH = 1152;
 
     explicit HeisenBoxEditor (HeisenBoxProcessor&);
     ~HeisenBoxEditor() override;
 
     void paint (juce::Graphics&) override {}
     void resized() override;
+    void showTab (int);
 
 private:
-    class Root : public juce::Component
+    class Root : public juce::Component, public juce::DragAndDropContainer
     {
     public:
         explicit Root (HeisenBoxEditor& e) : ed (e) {}
@@ -62,13 +63,33 @@ private:
     hg::ui::IconButton undoBtn { hg::ui::IconButton::Icon::Undo }, redoBtn { hg::ui::IconButton::Icon::Redo },
                        diceBtn { hg::ui::IconButton::Icon::Dice };
 
+    // bottom tabs: Modulation | Matrix | Sequencer
+    hg::ui::Segmented tabs;
+    int currentTab = 0;
+    juce::Array<juce::Component*> tabComponents[3];
+
+    // matrix
+    hg::ui::ModSource lfo1Src, lfo2Src, envSrc, rndSrc;
+    hg::ui::Knob lfo1RateK, lfo2RateK, rndRateK;
+    juce::ComboBox lfo1Shape, lfo2Shape;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> lfo1ShapeAtt, lfo2ShapeAtt;
+    std::vector<std::unique_ptr<hg::ui::ModSlotRow>> slotRows;
+    juce::Array<juce::Rectangle<float>> tiles;
+
+    // sequencer + MIDI
+    hg::ui::Toggle seqOn;
+    hg::ui::Segmented seqRate, seqSteps, midiMode;
+    hg::ui::StepGrid stepGrid;
+
+    juce::Array<hg::ui::Knob*> allKnobs;
+
     hg::ui::PresetBrowser browser;
     std::unique_ptr<juce::AlertWindow> saveWindow;
 
     // section rectangles (design coordinates) for painting
     juce::Rectangle<float> topBar, grainPanel, pitchPanel, cloudPanel, outPanel, modPanel;
     juce::Array<float> modDividers;
-    struct Caption { juce::String text; juce::Rectangle<float> r; juce::Justification j; };
+    struct Caption { juce::String text; juce::Rectangle<float> r; juce::Justification j; int tab = -1; };
     juce::Array<Caption> captions;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HeisenBoxEditor)

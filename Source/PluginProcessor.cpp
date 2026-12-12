@@ -29,6 +29,8 @@ HeisenBoxProcessor::HeisenBoxProcessor()
     raw.density = get (pid::density);     raw.spray = get (pid::spray);         raw.width = get (pid::width);
     raw.shape = get (pid::shape);         raw.scale = get (pid::scale);         raw.feedback = get (pid::feedback);
     raw.diffusion = get (pid::diffusion); raw.transient = get (pid::transient);
+    raw.seqOn = get (pid::seqOn);         raw.seqRate = get (pid::seqRate);     raw.seqSteps = get (pid::seqSteps);
+    raw.midiMode = get (pid::midiMode);
 
     syncFlag->store (raw.sync->load() > 0.5f);
 
@@ -39,26 +41,209 @@ HeisenBoxProcessor::HeisenBoxProcessor()
         auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm);
         if (rp == nullptr || (int) morphTable.size() >= kMaxParams) continue;
         const bool discrete = dynamic_cast<juce::AudioParameterFloat*> (rp) == nullptr;
-        const bool morphable = rp->paramID != pid::morph && rp->paramID != pid::freeze;
+        const auto& id = rp->paramID;
+        const bool morphable = id != pid::morph && id != pid::freeze && ! id.endsWith ("Src") && ! id.endsWith ("Dst")
+                               && ! id.startsWith ("seq") && id != pid::midiMode;
         morphTable.push_back ({ apvts.getRawParameterValue (rp->paramID), rp, discrete, morphable });
     }
+
+    // modulation matrix
+    for (int i = 0; i < pid::numModSlots; ++i)
+        modSlots[(size_t) i] = { get (pid::modSrc (i).toRawUTF8()), get (pid::modDst (i).toRawUTF8()), get (pid::modAmt (i).toRawUTF8()) };
+    for (size_t t = 0; t < mod::targets.size(); ++t)
+        targetTableIndex[t] = tableIndexOf (mod::targets[t].id);
+    morphIndex = tableIndexOf (pid::morph);
+    lfo1RateRaw = get (pid::lfo1Rate); lfo1ShapeRaw = get (pid::lfo1Shape);
+    lfo2RateRaw = get (pid::lfo2Rate); lfo2ShapeRaw = get (pid::lfo2Shape);
+    rndRateRaw  = get (pid::rndRate);
+    for (auto& d : modDisplay) d.store (0.0f);
+    for (auto& d : srcDisplay) d.store (0.0f);
+
+    // default sequencer pattern
+    const int defaultTrig[] = { 0, 3, 6, 8, 11, 14 };
+    for (int lane = 0; lane < NumLanes; ++lane)
+        for (int st = 0; st < kSteps; ++st)
+            seq[(size_t) lane][(size_t) st].store (0);
+    for (int st : defaultTrig) seq[Trig][(size_t) st].store (1);
+    seqToState();
+    presets.onStateLoaded = [this] { seqFromState(); };
+}
+
+int HeisenBoxProcessor::tableIndexOf (const juce::String& id) const
+{
+    for (size_t i = 0; i < morphTable.size(); ++i)
+        if (morphTable[i].param->paramID == id) return (int) i;
+    return -1;
 }
 
 float HeisenBoxProcessor::P (std::atomic<float>* r) const
 {
     const float a = r->load();
-    if (morphNow <= 0.0f) return a;
     for (size_t i = 0; i < morphTable.size(); ++i)
     {
         const auto& e = morphTable[i];
         if (e.raw != r) continue;
-        if (! e.morphable) return a;
-        const float b = bValues[i].load();
-        if (e.discrete) return morphNow >= 0.5f ? b : a;
-        const float na = e.param->convertTo0to1 (a), nb = e.param->convertTo0to1 (b);
-        return e.param->convertFrom0to1 (na + morphNow * (nb - na));
+
+        float v = a;
+        if (morphNow > 0.0f && e.morphable)
+        {
+            const float b = bValues[i].load();
+            if (e.discrete) v = morphNow >= 0.5f ? b : a;
+            else
+            {
+                const float na = e.param->convertTo0to1 (a), nb = e.param->convertTo0to1 (b);
+                v = e.param->convertFrom0to1 (na + morphNow * (nb - na));
+            }
+        }
+        if (modOffset[i] != 0.0f)
+            v = e.param->convertFrom0to1 (juce::jlimit (0.0f, 1.0f, e.param->convertTo0to1 (v) + modOffset[i]));
+        return v;
     }
     return a;
+}
+
+void HeisenBoxProcessor::updateMorph()
+{
+    if (! hasB.load() || morphRaw == nullptr) { morphNow = 0.0f; return; }
+    const float off = morphIndex >= 0 ? modOffset[(size_t) morphIndex] : 0.0f;
+    morphNow = juce::jlimit (0.0f, 1.0f, morphRaw->load() * 0.01f + off);
+}
+
+void HeisenBoxProcessor::updateModulation (int n, bool sync, bool playing, bool hasPpq, double ppq, double beatsPerSample,
+                                           const juce::AudioBuffer<float>& input)
+{
+    auto periodBeats = [] (float norm) { return map::rateDivs[(size_t) map::rateDivIndex (norm)].beats; };
+    auto advance = [&] (double& phase, float rateNorm, bool& wrapped)
+    {
+        const double old = phase;
+        if (sync && playing && hasPpq)
+        {
+            const double per = periodBeats (rateNorm);
+            phase = ppq / per - std::floor (ppq / per);
+        }
+        else
+        {
+            const double inc = sync ? beatsPerSample / periodBeats (rateNorm) : map::rateHz (rateNorm) / sampleRate;
+            phase += inc * (double) n;
+            phase -= std::floor (phase);
+        }
+        wrapped = phase < old;
+    };
+    auto shapeValue = [this] (double ph, int shape, float& sh, bool wrapped)
+    {
+        switch (shape)
+        {
+            case 1:  return (float) (1.0 - 4.0 * std::abs (ph - 0.5));
+            case 2:  return (float) (1.0 - 2.0 * ph);
+            case 3:  return ph < 0.5 ? 1.0f : -1.0f;
+            case 4:  if (wrapped) sh = modRandom.nextFloat() * 2.0f - 1.0f; return sh;
+            default: return (float) std::sin (juce::MathConstants<double>::twoPi * ph);
+        }
+    };
+
+    bool w1 = false, w2 = false, wr = false;
+    advance (lfo1Phase, lfo1RateRaw->load(), w1);
+    advance (lfo2Phase, lfo2RateRaw->load(), w2);
+    advance (rndPhase,  rndRateRaw->load(),  wr);
+    if (wr) rndTarget = modRandom.nextFloat() * 2.0f - 1.0f;
+
+    const float rndInc = (float) juce::jmin (1.0, (sync ? beatsPerSample / periodBeats (rndRateRaw->load())
+                                                        : map::rateHz (rndRateRaw->load()) / sampleRate) * (double) n * 4.0);
+    rndValue += rndInc * (rndTarget - rndValue);
+
+    float peak = 0.0f;
+    for (int c = 0; c < juce::jmin (2, input.getNumChannels()); ++c)
+        peak = juce::jmax (peak, input.getMagnitude (c, 0, n));
+    const float tau = peak > envValue ? 0.01f : 0.25f;
+    envValue += (1.0f - std::exp (-(float) n / (tau * (float) sampleRate))) * (peak - envValue);
+
+    const float src[5] = { 0.0f,
+                           shapeValue (lfo1Phase, (int) lfo1ShapeRaw->load(), sh1, w1),
+                           shapeValue (lfo2Phase, (int) lfo2ShapeRaw->load(), sh2, w2),
+                           juce::jmin (1.0f, envValue * 2.0f),
+                           rndValue };
+    for (size_t k = 0; k < 5; ++k) srcDisplay[k].store (src[k], std::memory_order_relaxed);
+
+    std::fill (modOffset.begin(), modOffset.end(), 0.0f);
+    for (auto& slot : modSlots)
+    {
+        const int s = (int) slot.src->load();
+        const int t = (int) slot.dst->load();
+        if (s <= 0 || s > 4 || ! juce::isPositiveAndBelow (t, (int) mod::targets.size())) continue;
+        const int idx = targetTableIndex[(size_t) t];
+        if (idx < 0) continue;
+        const float amt = slot.amt->load() * 0.01f;
+        modOffset[(size_t) idx] += amt * (s == 3 ? src[s] : 0.5f * src[s]);
+    }
+    for (size_t i = 0; i < morphTable.size(); ++i)
+        modDisplay[i].store (modOffset[i], std::memory_order_relaxed);
+}
+
+int HeisenBoxProcessor::assignModulation (int source, const juce::String& targetId)
+{
+    const int t = mod::targetIndex (targetId);
+    if (t < 0 || source < 1 || source > 4) return -1;
+
+    auto setParam = [this] (const juce::String& id, float plain)
+    {
+        if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (plain));
+    };
+
+    // existing slot with this source -> target?
+    for (int i = 0; i < pid::numModSlots; ++i)
+        if ((int) modSlots[(size_t) i].src->load() == source && (int) modSlots[(size_t) i].dst->load() == t)
+            return i;
+
+    for (int i = 0; i < pid::numModSlots; ++i)
+    {
+        if ((int) modSlots[(size_t) i].src->load() == 0)
+        {
+            undoManager.beginNewTransaction ("Add modulation");
+            setParam (pid::modDst (i), (float) t);
+            setParam (pid::modAmt (i), 50.0f);
+            setParam (pid::modSrc (i), (float) source);
+            undoManager.beginNewTransaction();
+            return i;
+        }
+    }
+    return -1;
+}
+
+float HeisenBoxProcessor::getModOffset (const juce::String& id) const
+{
+    const int i = tableIndexOf (id);
+    return i >= 0 ? modDisplay[(size_t) i].load (std::memory_order_relaxed) : 0.0f;
+}
+
+void HeisenBoxProcessor::setStep (int step, int lane, int value)
+{
+    if (! juce::isPositiveAndBelow (step, kSteps) || ! juce::isPositiveAndBelow (lane, (int) NumLanes)) return;
+    seq[(size_t) lane][(size_t) step].store (value);
+    seqToState();
+}
+
+void HeisenBoxProcessor::seqToState()
+{
+    juce::StringArray steps;
+    for (int st = 0; st < kSteps; ++st)
+        steps.add (juce::String (seq[Trig][(size_t) st].load()) + "," + juce::String (seq[Reps][(size_t) st].load()) + ","
+                   + juce::String (seq[Pitch][(size_t) st].load()) + "," + juce::String (seq[Rev][(size_t) st].load()));
+    apvts.state.setProperty ("seq", steps.joinIntoString (";"), nullptr);
+}
+
+void HeisenBoxProcessor::seqFromState()
+{
+    const auto str = apvts.state.getProperty ("seq").toString();
+    if (str.isEmpty()) { seqToState(); return; }
+    juce::StringArray steps;
+    steps.addTokens (str, ";", {});
+    for (int st = 0; st < juce::jmin (kSteps, steps.size()); ++st)
+    {
+        juce::StringArray v;
+        v.addTokens (steps[st], ",", {});
+        for (int lane = 0; lane < NumLanes; ++lane)
+            seq[(size_t) lane][(size_t) st].store (v[lane].getIntValue());
+    }
 }
 
 void HeisenBoxProcessor::captureB()
@@ -258,6 +443,32 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeisenBoxProcessor::createLa
         AudioParameterFloatAttributes().withLabel ("%").withStringFromValueFunction ([] (float x, int)
         { return x < 0.5f ? String ("Off") : String (roundToInt (x)) + " %"; })));
 
+    // modulation matrix
+    rateParam (pid::lfo1Rate, "LFO 1 Rate", 0.3);
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::lfo1Shape, v }, "LFO 1 Shape", mod::lfoShapes, 0));
+    rateParam (pid::lfo2Rate, "LFO 2 Rate", 2.0);
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::lfo2Shape, v }, "LFO 2 Shape", mod::lfoShapes, 1));
+    rateParam (pid::rndRate, "Random Rate", 1.0);
+    for (int i = 0; i < pid::numModSlots; ++i)
+    {
+        const auto n = "Mod " + String (i + 1);
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::modSrc (i), v }, n + " Source", mod::sourceNames, 0));
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::modDst (i), v }, n + " Target", mod::targetNames(), 0));
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::modAmt (i), v }, n + " Amount",
+            NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 50.0f,
+            AudioParameterFloatAttributes().withLabel ("%").withStringFromValueFunction ([] (float x, int)
+            { return (x > 0 ? "+" : "") + String (roundToInt (x)) + " %"; })));
+    }
+
+    // sequencer + MIDI
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { pid::seqOn, v }, "Sequencer", false));
+    StringArray seqRateNames;
+    for (auto& d : mod::seqRates) seqRateNames.add (d.name);
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::seqRate, v }, "Seq Rate", seqRateNames, 1));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::seqSteps, v }, "Seq Steps", StringArray { "4", "8", "12", "16" }, 3));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::midiMode, v }, "MIDI Mode",
+        StringArray { "Off", "Gate", "Pitch", "Freeze" }, 0));
+
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::morph, v }, "Morph A-B",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
         AudioParameterFloatAttributes().withLabel ("%").withStringFromValueFunction ([] (float x, int)
@@ -292,11 +503,18 @@ void HeisenBoxProcessor::prepareToPlay (double sr, int)
         }
     fbL = fbR = dcL = dcR = dcInL = dcInR = 0.0f;
     envFast = envSlow = 0.0f; onsetHold = 0;
+    lenLfo = pitchLfo = filterLfo = gateLfo = {};
+    lfo1Phase = lfo2Phase = rndPhase = 0.0;
+    sh1 = sh2 = rndValue = rndTarget = envValue = 0.0f;
+    std::fill (modOffset.begin(), modOffset.end(), 0.0f);
+    seqWet = 1.0f; midiGate = 1.0f; stepActive = false; activeStep = -1; seqFreePos = 0.0;
+    lastSeqIndex = std::numeric_limits<juce::int64>::min();
+    notesHeld.fill (false); heldCount = 0; midiPitch = 0; midiFreeze = false;
     lastGridIndex = std::numeric_limits<juce::int64>::min();
     coefCountdown = 0;
 }
 
-void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
@@ -317,12 +535,14 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
     hostBpm.store (bpm);
 
+    const double samplesPerBeat = sampleRate * 60.0 / bpm;
+    const double beatsPerSample = 1.0 / samplesPerBeat;
+
+    updateModulation (n, raw.sync->load() > 0.5f, playing, hasPpq, ppq, beatsPerSample, buffer);
     updateMorph();
     applyPendingAnchor();
     const bool sync = P (raw.sync) > 0.5f;
     syncFlag->store (sync);
-    const double samplesPerBeat = sampleRate * 60.0 / bpm;
-    const double beatsPerSample = 1.0 / samplesPerBeat;
 
     // ---- grain settings
     GrainSettings gs;
@@ -392,6 +612,34 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     auto* chL = buffer.getWritePointer (0);
     auto* chR = numCh > 1 ? buffer.getWritePointer (1) : nullptr;
 
+    // ---- sequencer + MIDI state for this block
+    const bool  seqOn    = raw.seqOn != nullptr && P (raw.seqOn) > 0.5f;
+    const double stepBeats = mod::seqRates[(size_t) juce::jlimit (0, 3, (int) P (raw.seqRate))].beats;
+    const int   numSteps = 4 * (1 + juce::jlimit (0, 3, (int) P (raw.seqSteps)));
+    const int   midiMode = (int) P (raw.midiMode);
+    if (! seqOn) { stepActive = false; activeStep = -1; lastSeqIndex = std::numeric_limits<juce::int64>::min(); seqCurrent.store (-1); }
+    if (midiMode == 0) { heldCount = 0; notesHeld.fill (false); midiFreeze = false; midiPitch = 0; }
+    const float wetCoef = 1.0f - std::exp (-1.0f / (0.003f * (float) sampleRate));
+
+    GrainSettings cur = gs;
+    auto rebuild = [&]
+    {
+        cur = gs;
+        if (seqOn && stepActive && activeStep >= 0)
+        {
+            const int reps = seq[Reps][(size_t) activeStep].load();
+            if (reps > 0) cur.repeats = reps;
+            cur.pitchSemis += (double) seq[Pitch][(size_t) activeStep].load();
+            if (seq[Rev][(size_t) activeStep].load() != 0) cur.direction = 1;
+        }
+        if (midiMode == 2) cur.pitchSemis += (double) midiPitch;
+        if (midiMode == 3) cur.freeze = cur.freeze || midiFreeze;
+    };
+    rebuild();
+
+    auto midiIt = midiMessages.cbegin();
+    const auto midiEnd = midiMessages.cend();
+
     auto tri = [] (double ph) { return (float) (1.0 - 4.0 * std::abs (ph - 0.5)); }; // -1..1 (phase 0 -> -1)
     auto sine = [] (double ph) { return (float) std::sin (juce::MathConstants<double>::twoPi * ph); };
 
@@ -421,6 +669,55 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             gateLfo.phase   += gateInc;  gateLfo.phase   -= std::floor (gateLfo.phase);
         }
 
+        // ---- MIDI (sample accurate)
+        while (midiIt != midiEnd && (*midiIt).samplePosition <= i)
+        {
+            const auto msg = (*midiIt).getMessage();
+            ++midiIt;
+            if (midiMode == 0) continue;
+            if (msg.isNoteOn())
+            {
+                const int note = msg.getNoteNumber();
+                if (! notesHeld[(size_t) note]) { notesHeld[(size_t) note] = true; ++heldCount; }
+                midiPitch = note - 60;
+                midiFreeze = true;
+                engine.retrigger();
+                rebuild();
+            }
+            else if (msg.isNoteOff())
+            {
+                const int note = msg.getNoteNumber();
+                if (notesHeld[(size_t) note]) { notesHeld[(size_t) note] = false; --heldCount; }
+                if (heldCount <= 0) { heldCount = 0; midiFreeze = false; rebuild(); }
+            }
+            else if (msg.isAllNotesOff() || msg.isAllSoundOff())
+            {
+                notesHeld.fill (false); heldCount = 0; midiFreeze = false; rebuild();
+            }
+        }
+
+        // ---- step sequencer
+        if (seqOn)
+        {
+            juce::int64 idx;
+            if (playing && hasPpq)
+                idx = (juce::int64) std::floor ((ppq + (double) i * beatsPerSample) / stepBeats + 1e-9);
+            else
+            {
+                seqFreePos += beatsPerSample / stepBeats;
+                idx = (juce::int64) std::floor (seqFreePos);
+            }
+            if (idx != lastSeqIndex)
+            {
+                lastSeqIndex = idx;
+                activeStep = (int) (((idx % numSteps) + numSteps) % numSteps);
+                stepActive = seq[Trig][(size_t) activeStep].load() != 0;
+                if (stepActive) engine.retrigger();
+                seqCurrent.store (activeStep);
+                rebuild();
+            }
+        }
+
         // ---- transient detection -> restart the pattern from "now"
         if (transient > 0.0f)
         {
@@ -445,7 +742,7 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         }
 
         float wl, wr;
-        engine.process (recL, recR, wl, wr, gs, sine (lenLfo.phase), tri (pitchLfo.phase), gridTick);
+        engine.process (recL, recR, wl, wr, cur, sine (lenLfo.phase), tri (pitchLfo.phase), gridTick);
 
         // ---- diffusion (allpass smear)
         if (diffusion > 0.0f)
@@ -510,7 +807,13 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         wl *= gateGain; wr *= gateGain;
 
         // ---- mix / output
-        const float m = mixSmooth.getNextValue();
+        // wet is muted on inactive sequencer steps and (MIDI gate/pitch mode) without held notes
+        const float seqTarget  = seqOn ? (stepActive ? 1.0f : 0.0f) : 1.0f;
+        const float midiTarget = (midiMode == 1 || midiMode == 2) ? (heldCount > 0 ? 1.0f : 0.0f) : 1.0f;
+        seqWet   += wetCoef * (seqTarget - seqWet);
+        midiGate += wetCoef * (midiTarget - midiGate);
+
+        const float m = mixSmooth.getNextValue() * seqWet * midiGate;
         const float o = outSmooth.getNextValue();
         const float outL = (inL * (1.0f - m) + wl * m) * o;
         const float outR = (inR * (1.0f - m) + wr * m) * o;
@@ -521,6 +824,7 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
     for (int c = 2; c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, n);
     engine.publishDisplayState (gs.window);
+    midiActive.store (heldCount > 0);
 }
 
 //==============================================================================
@@ -586,6 +890,7 @@ void HeisenBoxProcessor::setStateInformation (const void* data, int size)
                             bValues[i].store (it.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
                 hasB.store (true);
             }
+            seqFromState();
             undoManager.clearUndoHistory();
         }
     }

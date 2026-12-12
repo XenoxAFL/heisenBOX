@@ -10,6 +10,7 @@ namespace
         const char* name;
         const char* category;
         std::vector<std::pair<const char*, float>> values;   // plain (denormalised) values
+        const char* seq = nullptr;                             // optional step pattern "trig,reps,pitch,rev;..."
     };
 
     float len (double samples)      { return map::lengthNormFromSamples (samples); }
@@ -92,6 +93,20 @@ namespace
             { "Feedback Cascade", "TEXTURE",
               { { length, len (3500) }, { offset, 100 }, { pitch, 7 }, { scale, 5 }, { density, 3 }, { width, 60 },
                 { feedback, 70 }, { diffusion, 50 }, { filterType, 1 }, { cutoff, 5000 }, { mix, 50 } } },
+
+            // ---- sequencer / modulation showcases (seq: "trig,reps,pitch,rev" per step)
+            { "Seq Glitch", "RHYTHM",
+              { { sync, 1 }, { length, lenDiv ("1/32") }, { repeats, 2 }, { offset, 100 }, { xfade, 6 }, { seqOn, 1 }, { seqRate, 1 } },
+              "1,0,0,0;0,0,0,0;1,4,0,0;0,0,0,0;1,0,12,0;0,0,0,0;1,0,0,1;1,0,0,1;0,0,0,0;1,8,0,0;0,0,0,0;1,0,-12,0;1,2,0,0;0,0,0,0;1,4,7,1;1,8,12,0" },
+            { "Seq Reverse Fill", "RHYTHM",
+              { { sync, 1 }, { length, lenDiv ("1/16") }, { repeats, 1 }, { offset, 100 }, { xfade, 8 }, { seqOn, 1 }, { seqRate, 1 }, { seqSteps, 3 } },
+              "0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;0,0,0,0;1,0,0,1;1,0,0,1;1,2,0,1;1,4,0,1" },
+            { "Breathing Cloud", "CLOUD",
+              { { length, len (5000) }, { offset, 100 }, { density, 6 }, { spray, 300 }, { width, 80 }, { xfade, 100 }, { diffusion, 50 },
+                { lfo1Rate, hz (0.12) }, { "mod1Src", 1 }, { "mod1Dst", 5 }, { "mod1Amt", 70 },
+                { "mod2Src", 4 }, { "mod2Dst", 2 }, { "mod2Amt", 15 }, { scale, 4 } } },
+            { "MIDI Pitch Grains", "PITCH",
+              { { length, len (2500) }, { offset, 100 }, { density, 3 }, { xfade, 70 }, { midiMode, 2 }, { width, 40 } } },
         };
         return list;
     }
@@ -165,6 +180,9 @@ void PresetManager::loadFactory (int index)
     for (auto& [id, value] : fp.values)
         if (auto* p = apvts.getParameter (id))
             p->setValueNotifyingHost (p->convertTo0to1 (value));
+    if (fp.seq != nullptr)
+        apvts.state.setProperty ("seq", fp.seq, nullptr);
+    if (onStateLoaded) onStateLoaded();
 
     setCurrent (fp.name, fp.category, false, index);
 }
@@ -189,6 +207,9 @@ void PresetManager::load (const PresetInfo& info)
                         rp->setValueNotifyingHost (rp->convertTo0to1 ((float) child["value"]));
                 }
             }
+            if (tree.hasProperty ("seq"))
+                apvts.state.setProperty ("seq", tree["seq"], nullptr);
+            if (onStateLoaded) onStateLoaded();
             setCurrent (info.name, info.category, true, -1);
         }
     }

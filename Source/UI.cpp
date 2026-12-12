@@ -129,13 +129,19 @@ void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int 
                                     juce::Slider::SliderStyle, juce::Slider& s)
 {
     auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
-    auto track = r.withSizeKeepingCentre (r.getWidth(), 8.0f);
+    auto track = r.withSizeKeepingCentre (r.getWidth(), (float) s.getProperties().getWithDefault ("track", 8.0f));
     g.setColour (col::track);
     g.fillRoundedRectangle (track, 4.0f);
     const bool enabled = s.isEnabled();
     g.setColour (enabled ? col::accent : col::dim);
-    g.fillRoundedRectangle (track.withRight (pos), 4.0f);
-    const float d = 22.0f;
+    if ((bool) s.getProperties().getWithDefault ("bipolar", false))
+    {
+        const float c = track.getCentreX();
+        g.fillRoundedRectangle (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (c, pos), track.getY(), juce::jmax (c, pos), track.getBottom()), 4.0f);
+    }
+    else
+        g.fillRoundedRectangle (track.withRight (pos), 4.0f);
+    const float d = (float) s.getProperties().getWithDefault ("thumb", 22.0f);
     g.setColour (enabled ? col::text : col::label);
     g.fillEllipse (pos - d * 0.5f, r.getCentreY() - d * 0.5f, d, d);
     g.setColour (juce::Colour (0xff0a0a0a));
@@ -207,6 +213,52 @@ void Knob::resized()
     r.removeFromBottom (28);
     const int s = juce::jmin (r.getWidth(), r.getHeight(), 86);
     slider.setBounds (r.withSizeKeepingCentre (s, s));
+}
+
+void Knob::refreshMod()
+{
+    if (! getModOffset) return;
+    const float v = getModOffset();
+    if (std::abs (v - shownMod) > 0.002f) { shownMod = v; repaint(); }
+}
+
+void Knob::paintOverChildren (juce::Graphics& g)
+{
+    auto sb = slider.getBounds().toFloat();
+    const auto c = sb.getCentre();
+    const float size = juce::jmin (sb.getWidth(), sb.getHeight());
+    const float start = juce::MathConstants<float>::pi * 1.25f, end = juce::MathConstants<float>::pi * 2.75f;
+
+    if (std::abs (shownMod) > 0.002f)
+    {
+        const float base = param.getValue();
+        const float to   = juce::jlimit (0.0f, 1.0f, base + shownMod);
+        const float r = size * 0.5f + 4.0f;
+        juce::Path arc;
+        arc.addCentredArc (c.x, c.y, r, r, 0.0f, start + juce::jmin (base, to) * (end - start),
+                           start + juce::jmax (base, to) * (end - start), true);
+        g.setColour (juce::Colours::white.withAlpha (0.75f));
+        g.strokePath (arc, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        const float a = start + to * (end - start);
+        g.fillEllipse (c.x + r * std::sin (a) - 3.0f, c.y - r * std::cos (a) - 3.0f, 6.0f, 6.0f);
+    }
+    if (dragHover)
+    {
+        g.setColour (col::accent);
+        g.drawEllipse (sb.expanded (7.0f), 2.0f);
+    }
+}
+
+bool Knob::isInterestedInDragSource (const SourceDetails& d)
+{
+    return onModDrop != nullptr && d.description.toString().startsWith ("mod:");
+}
+
+void Knob::itemDropped (const SourceDetails& d)
+{
+    dragHover = false;
+    if (onModDrop) onModDrop (d.description.toString().fromFirstOccurrenceOf ("mod:", false, false).getIntValue());
+    repaint();
 }
 
 void Knob::mouseDown (const juce::MouseEvent& e)
@@ -808,4 +860,292 @@ void PresetBrowser::mouseDown (const juce::MouseEvent& e)
         }
     }
 }
+//==============================================================================
+ModSource::ModSource (HeisenBoxProcessor& p, int src, juce::String n, bool bi)
+    : proc (p), source (src), name (std::move (n)), bipolar (bi)
+{
+    setMouseCursor (juce::MouseCursor::DraggingHandCursor);
+    setTooltip ("Drag onto any knob to modulate it");
+    startTimerHz (30);
+}
+
+void ModSource::timerCallback()
+{
+    history[(size_t) writePos] = proc.getSourceValue (source);
+    writePos = (writePos + 1) % (int) history.size();
+    repaint();
+}
+
+void ModSource::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    auto top = r.removeFromTop (30.0f);
+    g.setColour (col::text);
+    drawSpaced (g, name.toUpperCase(), top.withTrimmedRight (40.0f), juce::Justification::centredLeft, font (Weight::Bold, 14.0f, 0.18f));
+
+    // drag handle
+    auto h = top.removeFromRight (30.0f).withSizeKeepingCentre (28.0f, 28.0f);
+    g.setColour (col::accent.withAlpha (dragStarted ? 1.0f : 0.85f));
+    g.fillEllipse (h);
+    g.setColour (juce::Colour (0xff0a0a0a));
+    const auto c = h.getCentre();
+    for (int k = 0; k < 4; ++k)
+    {
+        const float a = juce::MathConstants<float>::halfPi * (float) k;
+        const juce::Point<float> tip (c.x + 8.0f * std::cos (a), c.y + 8.0f * std::sin (a));
+        g.drawLine ({ c, tip }, 1.8f);
+    }
+
+    // scope
+    auto scope = r.reduced (0.0f, 6.0f);
+    g.setColour (juce::Colour (0xff0e0e0e));
+    g.fillRoundedRectangle (scope, 6.0f);
+    juce::Path line;
+    for (int i = 0; i < (int) history.size(); ++i)
+    {
+        const float v = history[(size_t) ((writePos + i) % (int) history.size())];
+        const float y = bipolar ? scope.getCentreY() - v * scope.getHeight() * 0.42f
+                                : scope.getBottom() - 4.0f - juce::jlimit (0.0f, 1.0f, v) * (scope.getHeight() - 8.0f);
+        const float x = scope.getX() + 4.0f + (scope.getWidth() - 8.0f) * (float) i / (float) (history.size() - 1);
+        if (i == 0) line.startNewSubPath (x, y); else line.lineTo (x, y);
+    }
+    g.setColour (col::accent);
+    g.strokePath (line, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
+void ModSource::mouseDown (const juce::MouseEvent&) { dragStarted = false; }
+
+void ModSource::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragStarted || e.getDistanceFromDragStart() < 4) return;
+    if (auto* container = juce::DragAndDropContainer::findParentDragContainerFor (this))
+    {
+        juce::Image img (juce::Image::ARGB, 26, 26, true);
+        {
+            juce::Graphics g (img);
+            g.setColour (col::accent);
+            g.fillEllipse (1.0f, 1.0f, 24.0f, 24.0f);
+        }
+        dragStarted = true;
+        container->startDragging ("mod:" + juce::String (source), this, juce::ScaledImage (img));
+    }
+}
+
+//==============================================================================
+ModSlotRow::ModSlotRow (HeisenBoxProcessor& p, int s)
+    : proc (p), slot (s), amountAttachment (p.apvts, pid::modAmt (s), amount)
+{
+    amount.setSliderStyle (juce::Slider::LinearHorizontal);
+    amount.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    amount.getProperties().set ("bipolar", true);
+    amount.getProperties().set ("thumb", 12.0f);
+    amount.getProperties().set ("track", 4.0f);
+    amount.setDoubleClickReturnValue (true, 50.0);
+    amount.onValueChange = [this] { repaint(); };
+    remove.onClick = [this]
+    {
+        if (auto* prm = proc.apvts.getParameter (pid::modSrc (slot))) prm->setValueNotifyingHost (0.0f);
+    };
+    remove.setTooltip ("Remove modulation");
+    addChildComponent (amount);
+    addChildComponent (remove);
+    startTimerHz (8);
+}
+
+void ModSlotRow::timerCallback()
+{
+    const int src = (int) proc.apvts.getRawParameterValue (pid::modSrc (slot))->load();
+    const int dst = (int) proc.apvts.getRawParameterValue (pid::modDst (slot))->load();
+    if (src != lastSrc || dst != lastDst)
+    {
+        lastSrc = src; lastDst = dst;
+        amount.setVisible (src > 0);
+        remove.setVisible (src > 0);
+        repaint();
+    }
+}
+
+void ModSlotRow::resized()
+{
+    auto r = getLocalBounds().reduced (12, 4);
+    auto top = r.removeFromTop (20);
+    remove.setBounds (top.removeFromRight (26).withSizeKeepingCentre (26, 20));
+    r.removeFromRight (40);
+    amount.setBounds (r.removeFromTop (18));
+}
+
+void ModSlotRow::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (col::segBg);
+    g.fillRoundedRectangle (r, 8.0f);
+    g.setColour (col::track);
+    g.drawRoundedRectangle (r, 8.0f, 1.0f);
+
+    auto inner = getLocalBounds().toFloat().reduced (12.0f, 4.0f);
+    auto top = inner.removeFromTop (20.0f);
+    if (lastSrc <= 0)
+    {
+        g.setColour (col::dim);
+        drawSpaced (g, "EMPTY SLOT", getLocalBounds().toFloat(), juce::Justification::centred, font (Weight::SemiBold, 11.0f, 0.18f));
+        return;
+    }
+    const auto text = mod::sourceNames[lastSrc].toUpperCase() + juce::String::fromUTF8 ("  \xe2\x86\x92  ")
+                    + juce::String (mod::targets[(size_t) juce::jlimit (0, (int) mod::targets.size() - 1, lastDst)].name).toUpperCase();
+    g.setColour (col::text);
+    drawSpaced (g, text, top.withTrimmedRight (26.0f), juce::Justification::centredLeft, font (Weight::Bold, 11.5f, 0.12f));
+    g.setColour (col::label);
+    const float amt = proc.apvts.getRawParameterValue (pid::modAmt (slot))->load();
+    drawSpaced (g, (amt > 0 ? "+" : "") + juce::String (juce::roundToInt (amt)) + "%",
+                inner.removeFromTop (18.0f).removeFromRight (38.0f), juce::Justification::centredRight, font (Weight::SemiBold, 11.0f));
+}
+
+//==============================================================================
+namespace
+{
+    constexpr float kLabelW = 70.0f, kGap = 6.0f;
+    constexpr float laneH[4] = { 40.0f, 46.0f, 46.0f, 30.0f };
+    const char* laneNames[4] = { "TRIG", "REPEAT", "PITCH", "REV" };
+}
+
+StepGrid::StepGrid (HeisenBoxProcessor& p) : proc (p) { startTimerHz (25); }
+
+void StepGrid::timerCallback()
+{
+    const int st = proc.getCurrentStep();
+    if (st != lastStep) { lastStep = st; repaint(); }
+}
+
+juce::Rectangle<float> StepGrid::laneArea (int lane) const
+{
+    float y = 0.0f;
+    for (int i = 0; i < lane; ++i) y += laneH[i] + kGap;
+    return { kLabelW, y, (float) getWidth() - kLabelW, laneH[lane] };
+}
+
+juce::Rectangle<float> StepGrid::cell (int lane, int step) const
+{
+    auto a = laneArea (lane);
+    const float w = a.getWidth() / (float) HeisenBoxProcessor::kSteps;
+    const float groupGap = (step % 4 == 0 && step > 0) ? 4.0f : 1.5f;
+    return { a.getX() + w * (float) step + groupGap, a.getY(), w - groupGap - 1.5f, a.getHeight() };
+}
+
+void StepGrid::paint (juce::Graphics& g)
+{
+    const int numSteps = 4 * (1 + (int) proc.apvts.getRawParameterValue (pid::seqSteps)->load());
+    const bool on = proc.apvts.getRawParameterValue (pid::seqOn)->load() > 0.5f;
+    const int current = proc.getCurrentStep();
+
+    for (int lane = 0; lane < 4; ++lane)
+    {
+        auto la = laneArea (lane);
+        g.setColour (col::label);
+        drawSpaced (g, laneNames[lane], { 0.0f, la.getY(), kLabelW - 8.0f, la.getHeight() }, juce::Justification::centredLeft,
+                    font (Weight::SemiBold, 11.5f, 0.18f));
+
+        for (int st = 0; st < HeisenBoxProcessor::kSteps; ++st)
+        {
+            auto c = cell (lane, st);
+            const float alpha = st < numSteps ? 1.0f : 0.3f;
+            const int v = proc.getStep (st, lane);
+            const bool isCurrent = on && st == current;
+
+            g.setColour ((isCurrent ? juce::Colour (0xff242424) : col::segBg).withMultipliedAlpha (alpha));
+            g.fillRoundedRectangle (c, 5.0f);
+
+            switch (lane)
+            {
+                case HeisenBoxProcessor::Trig:
+                case HeisenBoxProcessor::Rev:
+                    if (v != 0)
+                    {
+                        g.setColour (col::accent.withMultipliedAlpha (alpha * (lane == 0 ? 1.0f : 0.8f)));
+                        if (lane == 0) g.fillRoundedRectangle (c.reduced (3.0f), 4.0f);
+                        else
+                        {
+                            juce::Path tri;
+                            const auto m = c.getCentre();
+                            tri.addTriangle (m.x - 6.0f, m.y, m.x + 5.0f, m.y - 6.0f, m.x + 5.0f, m.y + 6.0f);
+                            g.fillPath (tri);
+                        }
+                    }
+                    break;
+                case HeisenBoxProcessor::Reps:
+                {
+                    if (v > 0)
+                    {
+                        auto bar = c.reduced (3.0f);
+                        bar = bar.withTop (bar.getBottom() - bar.getHeight() * (float) v / 8.0f);
+                        g.setColour (col::accent.withMultipliedAlpha (alpha * 0.85f));
+                        g.fillRoundedRectangle (bar, 3.0f);
+                    }
+                    g.setColour ((v > 0 ? col::text : col::dim).withMultipliedAlpha (alpha));
+                    drawSpaced (g, v > 0 ? juce::String (v) : juce::String::fromUTF8 ("\xe2\x80\x93"), c, juce::Justification::centred,
+                                font (Weight::Bold, 12.0f));
+                    break;
+                }
+                case HeisenBoxProcessor::Pitch:
+                {
+                    const float mid = c.getCentreY();
+                    if (v != 0)
+                    {
+                        const float hgt = (c.getHeight() * 0.5f - 3.0f) * (float) std::abs (v) / 12.0f;
+                        auto bar = juce::Rectangle<float> (c.getX() + 3.0f, v > 0 ? mid - hgt : mid, c.getWidth() - 6.0f, hgt);
+                        g.setColour (col::accent.withMultipliedAlpha (alpha * 0.85f));
+                        g.fillRoundedRectangle (bar, 2.0f);
+                    }
+                    g.setColour (col::track.withMultipliedAlpha (alpha));
+                    g.drawHorizontalLine ((int) mid, c.getX() + 3.0f, c.getRight() - 3.0f);
+                    if (v != 0)
+                    {
+                        g.setColour (col::text.withMultipliedAlpha (alpha));
+                        drawSpaced (g, (v > 0 ? "+" : "") + juce::String (v), c, juce::Justification::centred, font (Weight::Bold, 11.0f));
+                    }
+                    break;
+                }
+                default: break;
+            }
+
+            if (isCurrent && lane == 0)
+            {
+                g.setColour (col::text);
+                g.fillRoundedRectangle (c.getX() + 4.0f, c.getY() - 5.0f, c.getWidth() - 8.0f, 2.5f, 1.0f);
+            }
+        }
+    }
+}
+
+void StepGrid::edit (juce::Point<float> p, bool isDown)
+{
+    int lane = -1;
+    for (int l = 0; l < 4; ++l)
+        if (laneArea (l).expanded (0.0f, kGap * 0.5f).contains (p.withX (kLabelW + 1.0f))) lane = l;
+    if (isDown) dragLane = lane;
+    lane = dragLane;
+    if (lane < 0 || p.x < kLabelW) return;
+
+    auto la = laneArea (lane);
+    const int st = juce::jlimit (0, HeisenBoxProcessor::kSteps - 1,
+                                 (int) ((p.x - la.getX()) / (la.getWidth() / (float) HeisenBoxProcessor::kSteps)));
+    const float yRel = juce::jlimit (0.0f, 1.0f, (p.y - la.getY()) / la.getHeight());
+
+    int value = 0;
+    switch (lane)
+    {
+        case HeisenBoxProcessor::Trig:
+        case HeisenBoxProcessor::Rev:
+            if (isDown) paintValue = proc.getStep (st, lane) != 0 ? 0 : 1;
+            value = paintValue;
+            break;
+        case HeisenBoxProcessor::Reps:  value = juce::roundToInt ((1.0f - yRel) * 8.0f); break;
+        case HeisenBoxProcessor::Pitch: value = juce::jlimit (-12, 12, juce::roundToInt ((0.5f - yRel) * 26.0f)); break;
+        default: break;
+    }
+    if (proc.getStep (st, lane) != value) { proc.setStep (st, lane, value); repaint(); }
+}
+
+void StepGrid::mouseDown (const juce::MouseEvent& e) { edit (e.position, true); }
+void StepGrid::mouseDrag (const juce::MouseEvent& e) { edit (e.position, false); }
+
 } // namespace hg::ui

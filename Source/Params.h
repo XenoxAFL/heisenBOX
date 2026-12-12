@@ -39,6 +39,24 @@ namespace hg::pid
     inline constexpr const char* diffusion   = "diffusion";
     inline constexpr const char* transient   = "transient";
     inline constexpr const char* morph       = "morph";
+
+    // modulation matrix sources
+    inline constexpr const char* lfo1Rate    = "lfo1Rate";
+    inline constexpr const char* lfo1Shape   = "lfo1Shape";
+    inline constexpr const char* lfo2Rate    = "lfo2Rate";
+    inline constexpr const char* lfo2Shape   = "lfo2Shape";
+    inline constexpr const char* rndRate     = "rndRate";
+
+    // sequencer + MIDI
+    inline constexpr const char* seqOn       = "seqOn";
+    inline constexpr const char* seqRate     = "seqRate";
+    inline constexpr const char* seqSteps    = "seqSteps";
+    inline constexpr const char* midiMode    = "midiMode";
+
+    inline constexpr int numModSlots = 8;
+    inline juce::String modSrc (int i) { return "mod" + juce::String (i + 1) + "Src"; }
+    inline juce::String modDst (int i) { return "mod" + juce::String (i + 1) + "Dst"; }
+    inline juce::String modAmt (int i) { return "mod" + juce::String (i + 1) + "Amt"; }
 }
 
 namespace hg::map
@@ -88,3 +106,33 @@ namespace hg::map
         jassertfalse; return 6;
     }
 }
+
+namespace hg::mod
+{
+    inline const juce::StringArray sourceNames { "None", "LFO 1", "LFO 2", "Env", "Random" };
+    inline const juce::StringArray lfoShapes   { "Sine", "Tri", "Saw", "Square", "S&H" };
+
+    struct Target { const char* id; const char* name; };
+    inline const std::array<Target, 18> targets {{
+        { pid::length, "Length" },   { pid::offset, "Offset" },     { pid::pitch, "Pitch" },
+        { pid::xfade, "X-Fade" },    { pid::window, "Buffer" },     { pid::density, "Density" },
+        { pid::spray, "Spray" },     { pid::width, "Width" },       { pid::shuffle, "Shuffle" },
+        { pid::randomize, "Random" },{ pid::feedback, "Feedback" }, { pid::diffusion, "Diffusion" },
+        { pid::cutoff, "Cutoff" },   { pid::resonance, "Reso" },    { pid::gateDepth, "Gate" },
+        { pid::mix, "Mix" },         { pid::morph, "Morph" },       { pid::repeats, "Repeats" } }};
+
+    inline int targetIndex (const juce::String& id)
+    {
+        for (size_t i = 0; i < targets.size(); ++i) if (id == targets[i].id) return (int) i;
+        return -1;
+    }
+    inline juce::StringArray targetNames()
+    {
+        juce::StringArray a;
+        for (auto& t : targets) a.add (t.name);
+        return a;
+    }
+
+    inline const std::array<map::Division, 4> seqRates {{ { "1/32", 0.125 }, { "1/16", 0.25 }, { "1/8", 0.5 }, { "1/4", 1.0 } }};
+}
+

@@ -40,6 +40,14 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
       feedback (p.apvts, pid::feedback, "Feedback"),
       diffusion (p.apvts, pid::diffusion, "Diffusion"),
       transient (p.apvts, pid::transient, "Transient"),
+      tabs (juce::StringArray { "Modulation", "Matrix", "Sequencer" }, [this] (int t) { showTab (t); }),
+      lfo1Src (p, 1, "LFO 1", true), lfo2Src (p, 2, "LFO 2", true), envSrc (p, 3, "Envelope", false), rndSrc (p, 4, "Random", true),
+      lfo1RateK (p.apvts, pid::lfo1Rate, "Rate"), lfo2RateK (p.apvts, pid::lfo2Rate, "Rate"), rndRateK (p.apvts, pid::rndRate, "Rate"),
+      seqOn (*p.apvts.getParameter (pid::seqOn)),
+      seqRate (*p.apvts.getParameter (pid::seqRate), { "1/32", "1/16", "1/8", "1/4" }),
+      seqSteps (*p.apvts.getParameter (pid::seqSteps), { "4", "8", "12", "16" }),
+      midiMode (*p.apvts.getParameter (pid::midiMode), { "Off", "Gate", "Pitch", "Freeze" }),
+      stepGrid (p),
       browser (p.presets)
 {
     setLookAndFeel (&laf);
@@ -88,6 +96,42 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
         k->toggleLock = [this, id] { proc.toggleLock (id); };
     }
 
+    // bottom tabs
+    root.addAndMakeVisible (tabs);
+    tabComponents[0] = { &lenModDepth, &lenModRate, &pitchModDepth, &pitchModRate, &gateDepth, &gateRate,
+                         &cutoff, &resonance, &lfoDepth, &lfoRate };
+
+    for (auto* cb : { &lfo1Shape, &lfo2Shape }) cb->addItemList (mod::lfoShapes, 1);
+    lfo1ShapeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, pid::lfo1Shape, lfo1Shape);
+    lfo2ShapeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, pid::lfo2Shape, lfo2Shape);
+    tabComponents[1] = { &lfo1Src, &lfo2Src, &envSrc, &rndSrc, &lfo1RateK, &lfo2RateK, &rndRateK, &lfo1Shape, &lfo2Shape };
+    for (int i = 0; i < pid::numModSlots; ++i)
+    {
+        slotRows.push_back (std::make_unique<hg::ui::ModSlotRow> (proc, i));
+        tabComponents[1].add (slotRows.back().get());
+    }
+    tabComponents[2] = { &seqOn, &seqRate, &seqSteps, &midiMode, &stepGrid };
+    for (auto& list : tabComponents)
+        for (auto* c : list) root.addChildComponent (c);
+
+    // knobs: modulation rings + drop targets
+    allKnobs = { &length, &repeats, &offset, &pitch, &xfade, &window, &lenModDepth, &lenModRate,
+                 &pitchModDepth, &pitchModRate, &shuffle, &randomize, &gateDepth, &gateRate, &cutoff,
+                 &resonance, &lfoDepth, &lfoRate, &mix, &output, &density, &spray, &width, &feedback, &diffusion, &transient };
+    for (auto* k : allKnobs)
+    {
+        const auto id = k->getName();
+        if (mod::targetIndex (id) < 0) continue;
+        k->getModOffset = [this, id] { return proc.getModOffset (id); };
+        k->onModDrop = [this, id] (int src)
+        {
+            if (proc.assignModulation (src, id) < 0)
+                juce::AlertWindow::showAsync (juce::MessageBoxOptions().withTitle ("MATRIX FULL")
+                                                .withMessage ("All 8 modulation slots are in use. Remove one in the Matrix tab.")
+                                                .withButton ("OK").withAssociatedComponent (this), nullptr);
+        };
+    }
+
     root.addChildComponent (browser);
     browser.onClose = [this] { browser.setVisible (false); };
 
@@ -95,6 +139,7 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     proc.apvts.addParameterListener (pid::sync, this);
 
     layoutRoot();
+    showTab (0);
 
     setResizable (true, true);
     if (auto* c = getConstrainer())
@@ -104,7 +149,7 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     }
     setSize (kW * 7 / 10, kH * 7 / 10);
     setWantsKeyboardFocus (true);
-    startTimerHz (10);
+    startTimerHz (30);
 }
 
 void HeisenBoxEditor::timerCallback()
@@ -115,7 +160,17 @@ void HeisenBoxEditor::timerCallback()
     undoBtn.setEnabled (proc.undoManager.canUndo());
     redoBtn.setEnabled (proc.undoManager.canRedo());
     swapAB.setToggleState (proc.hasMorphTarget(), juce::dontSendNotification);
+    for (auto* k : allKnobs) k->refreshMod();
     morph.setEnabled (proc.hasMorphTarget());
+}
+
+void HeisenBoxEditor::showTab (int t)
+{
+    currentTab = t;
+    tabs.setSelected (t);
+    for (int i = 0; i < 3; ++i)
+        for (auto* c : tabComponents[i]) c->setVisible (i == t);
+    root.repaint();
 }
 
 bool HeisenBoxEditor::keyPressed (const juce::KeyPress& k)
@@ -203,15 +258,19 @@ void HeisenBoxEditor::layoutRoot()
     cap ("Output", 1178, (float) py + 20, 122, juce::Justification::centred);
     cap ("Level",  1178, (float) r2 - 26, 122, juce::Justification::centred);
 
-    // modulation row
-    const int my = 878, mh = 214;
+    // bottom panel with tabs
+    const int my = 878, mh = 254;
     modPanel = { 20.0f, (float) my, (float) kW - 40.0f, (float) mh };
+    tabs.setBounds (40, my + 14, 480, 42);
+    const int y0 = my + 66;
+
+    // tab 0: classic modulators
     modDividers.clear();
     int x = 44;
     auto group = [&] (const juce::String& name, std::initializer_list<Knob*> knobs)
     {
-        cap (name, (float) x, (float) my + 20, (float) (112 * (int) knobs.size()), juce::Justification::centred);
-        row (knobs, x, my + 50, 112);
+        captions.add ({ name, { (float) x, (float) y0, (float) (112 * (int) knobs.size()), 18.0f }, juce::Justification::centred, 0 });
+        row (knobs, x, y0 + 28, 112);
         x += 112 * (int) knobs.size() + 30;
         modDividers.add ((float) x - 15.0f);
     };
@@ -221,6 +280,40 @@ void HeisenBoxEditor::layoutRoot()
     group ("Filter",     { &cutoff, &resonance });
     group ("Filter LFO", { &lfoDepth, &lfoRate });
     modDividers.removeLast();
+
+    // tab 1: matrix
+    tiles.clear();
+    hg::ui::ModSource* sources[] = { &lfo1Src, &lfo2Src, &envSrc, &rndSrc };
+    Knob* rateKnobs[] = { &lfo1RateK, &lfo2RateK, nullptr, &rndRateK };
+    juce::ComboBox* shapes[] = { &lfo1Shape, &lfo2Shape, nullptr, nullptr };
+    for (int i = 0; i < 4; ++i)
+    {
+        const int tx = 44 + i * 208;
+        tiles.add ({ (float) tx, (float) y0 - 4.0f, 196.0f, 178.0f });
+        sources[i]->setBounds (tx + 12, y0 + 2, 172, 66);
+        if (rateKnobs[i] != nullptr) rateKnobs[i]->setBounds (tx + 4, y0 + 70, 96, 104);
+        if (shapes[i] != nullptr)
+        {
+            shapes[i]->setBounds (tx + 104, y0 + 118, 80, 30);
+            captions.add ({ "Shape", { (float) tx + 104.0f, (float) y0 + 94.0f, 80.0f, 18.0f }, juce::Justification::centred, 1 });
+        }
+    }
+    captions.add ({ "Follows input", { (float) 44 + 2 * 208, (float) y0 + 112.0f, 196.0f, 18.0f }, juce::Justification::centred, 1 });
+    for (int i = 0; i < (int) slotRows.size(); ++i)
+        slotRows[(size_t) i]->setBounds (880 + (i % 2) * 202, y0 - 4 + (i / 2) * 46, 194, 40);
+
+    // tab 2: sequencer + MIDI
+    auto seqRow = [&] (const juce::String& name, juce::Component& c, int yy, int w)
+    {
+        captions.add ({ name, { 44.0f, (float) yy, 70.0f, 38.0f }, juce::Justification::centredLeft, 2 });
+        c.setBounds (114, yy, w, 38);
+    };
+    seqRow ("Seq",   seqOn,    y0 - 4, 90);
+    seqOn.setBounds (110, y0 - 6, 90, 44);
+    seqRow ("Rate",  seqRate,  y0 + 42, 230);
+    seqRow ("Steps", seqSteps, y0 + 88, 230);
+    seqRow ("MIDI",  midiMode, y0 + 134, 230);
+    stepGrid.setBounds (376, y0 - 4, kW - 44 - 376, 180);
 
     browser.setBounds (0, 0, kW, kH);
 }
@@ -258,11 +351,31 @@ void HeisenBoxEditor::paintRoot (juce::Graphics& g)
     for (auto r : { grainPanel, pitchPanel, cloudPanel, outPanel, modPanel })
         drawPanel (g, r);
     g.setColour (col::border);
-    for (auto dx : modDividers)
-        g.drawVerticalLine ((int) dx, modPanel.getY() + 24.0f, modPanel.getBottom() - 24.0f);
+    if (currentTab == 0)
+        for (auto dx : modDividers)
+            g.drawVerticalLine ((int) dx, modPanel.getY() + 70.0f, modPanel.getBottom() - 20.0f);
+    if (currentTab == 1)
+    {
+        for (auto t : tiles)
+        {
+            g.setColour (juce::Colour (0xff101010));
+            g.fillRoundedRectangle (t, 10.0f);
+            g.setColour (col::border);
+            g.drawRoundedRectangle (t, 10.0f, 1.0f);
+        }
+        g.setColour (col::dim);
+        drawSpaced (g, "DRAG A SOURCE ONTO ANY KNOB", { 880.0f, modPanel.getY() + 26.0f, 396.0f, 18.0f },
+                    juce::Justification::centredRight, font (Weight::SemiBold, 11.5f, 0.18f));
+    }
+    if (currentTab == 2 && proc.isMidiActive())
+    {
+        g.setColour (col::accent);
+        g.fillEllipse (352.0f, (float) midiMode.getBounds().getCentreY() - 4.0f, 8.0f, 8.0f);
+    }
 
     for (auto& c : captions)
     {
+        if (c.tab >= 0 && c.tab != currentTab) continue;
         g.setColour (col::label);
         drawSpaced (g, c.text.toUpperCase(), c.r, c.j, font (Weight::SemiBold, 13.0f, 0.22f));
     }

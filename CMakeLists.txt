@@ -50,13 +50,13 @@ juce_add_plugin(HeisenBox
     PLUGIN_CODE               ${PLUGIN_CODE}
     FORMATS                   ${HG_FORMATS}
     IS_SYNTH                  FALSE
-    NEEDS_MIDI_INPUT          FALSE
+    NEEDS_MIDI_INPUT          TRUE
     NEEDS_MIDI_OUTPUT         FALSE
     IS_MIDI_EFFECT            FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD   FALSE
     VST3_CATEGORIES           Fx Delay
-    AU_MAIN_TYPE              kAudioUnitType_Effect
+    AU_MAIN_TYPE              kAudioUnitType_MusicEffect
     DESCRIPTION               "Granular buffer effect")
 
 juce_add_binary_data(HeisenBoxData SOURCES
@@ -86,6 +86,20 @@ target_link_libraries(HeisenBox
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+# CLAP format via clap-juce-extensions (MIT)
+option(HG_BUILD_CLAP "Build the CLAP format" ON)
+if(HG_BUILD_CLAP)
+    include(FetchContent)
+    FetchContent_Declare(clap-juce-extensions
+        GIT_REPOSITORY https://github.com/free-audio/clap-juce-extensions.git
+        GIT_TAG        6da5b6dc5b3c342c99409410c2251c3f95a0b761
+        GIT_SUBMODULES_RECURSE TRUE)
+    FetchContent_MakeAvailable(clap-juce-extensions)
+    clap_juce_extensions_plugin(TARGET HeisenBox
+        CLAP_ID "de.particularsound.heisenbox"
+        CLAP_FEATURES audio-effect granular glitch stereo)
+endif()
 
 # Optional offline DSP test (not part of the plugin)
 option(HG_BUILD_TESTS "Build offline DSP test" OFF)

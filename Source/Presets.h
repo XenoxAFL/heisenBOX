@@ -35,6 +35,8 @@ public:
     // used by state save/restore
     void setCurrent (const juce::String& name, const juce::String& category, bool user, int factoryIdx);
 
+    std::function<void()> onStateLoaded;   // e.g. to refresh non-parameter state (sequencer pattern)
+
 private:
     void resetToDefaults();
     juce::AudioProcessorValueTreeState& apvts;

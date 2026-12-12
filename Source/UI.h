@@ -55,19 +55,33 @@ public:
 
 //==============================================================================
 /** Rotary knob: label above, value text below (like outSIDer). */
-class Knob : public juce::Component
+class Knob : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     Knob (juce::AudioProcessorValueTreeState&, const juce::String& paramID, const juce::String& label, bool bipolar = false);
     void paint (juce::Graphics&) override;
     void resized() override;
 
+    void paintOverChildren (juce::Graphics&) override;
+
     // dice lock (right-click on the knob)
     std::function<bool()> isLocked;
     std::function<void()> toggleLock;
 
+    // modulation: ring display + drop target for mod sources ("mod:<n>")
+    std::function<float()> getModOffset;
+    std::function<void (int source)> onModDrop;
+    void refreshMod();
+
+    bool isInterestedInDragSource (const SourceDetails& d) override;
+    void itemDragEnter (const SourceDetails&) override { dragHover = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override  { dragHover = false; repaint(); }
+    void itemDropped (const SourceDetails&) override;
+
 private:
     void mouseDown (const juce::MouseEvent&) override;
+    float shownMod = 0.0f;
+    bool dragHover = false;
     juce::RangedAudioParameter& param;
     juce::String labelText;
     juce::Slider slider;
@@ -191,4 +205,61 @@ private:
     juce::Array<juce::Rectangle<int>> categoryRows;
     int visibleCount = 0;
 };
+//==============================================================================
+/** Drag handle + live meter of a modulation source. */
+class ModSource : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    ModSource (HeisenBoxProcessor&, int sourceIndex, juce::String name, bool bipolar);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    HeisenBoxProcessor& proc;
+    int source;
+    juce::String name;
+    bool bipolar;
+    std::array<float, 64> history {};
+    int writePos = 0;
+    bool dragStarted = false;
+};
+
+/** One row of the modulation matrix: "LFO 1 -> Cutoff", amount, remove. */
+class ModSlotRow : public juce::Component, private juce::Timer
+{
+public:
+    ModSlotRow (HeisenBoxProcessor&, int slot);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void timerCallback() override;
+    HeisenBoxProcessor& proc;
+    int slot;
+    juce::Slider amount;
+    juce::AudioProcessorValueTreeState::SliderAttachment amountAttachment;
+    PillButton remove { juce::String::fromUTF8 ("\xc3\x97") };
+    int lastSrc = -1, lastDst = -1;
+};
+
+/** 16-step stutter sequencer: trigger, repeats, pitch and reverse lanes. */
+class StepGrid : public juce::Component, private juce::Timer
+{
+public:
+    explicit StepGrid (HeisenBoxProcessor&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override;
+    juce::Rectangle<float> laneArea (int lane) const;
+    juce::Rectangle<float> cell (int lane, int step) const;
+    void edit (juce::Point<float>, bool isDown);
+    HeisenBoxProcessor& proc;
+    int dragLane = -1, paintValue = 0, lastStep = -2;
+};
+
 } // namespace hg::ui

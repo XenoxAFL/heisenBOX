@@ -256,6 +256,104 @@ int main (int argc, char** argv)
         p.toggleLock (hg::pid::pitch);
     }
 
+    auto setP = [&p] (const String& id, float plain)
+    {
+        auto* prm = p.apvts.getParameter (id);
+        prm->setValueNotifyingHost (prm->convertTo0to1 (plain));
+    };
+    auto relDiff = [] (const AudioBuffer<float>& a, const AudioBuffer<float>& b, int from)
+    {
+        double err = 0, ref = 1e-12;
+        for (int i = from; i < a.getNumSamples(); ++i)
+        {
+            const double d = a.getSample (0, i) - b.getSample (0, i);
+            err += d * d; ref += (double) b.getSample (0, i) * b.getSample (0, i);
+        }
+        return std::sqrt (err / ref);
+    };
+
+    // 4d) modulation matrix
+    {
+        p.presets.loadFactory (0);
+        p.prepareToPlay (sr, block);
+        AudioBuffer<float> plain;
+        render (p, input, plain);
+        setP (hg::pid::lfo1Rate, hg::map::rateNormFromHz (3.0));
+        const int slot = p.assignModulation (1, hg::pid::pitch);
+        setP (hg::pid::modAmt (slot), 100.0f);
+        p.prepareToPlay (sr, block);
+        AudioBuffer<float> out;
+        const auto r = render (p, input, out);
+        float maxOff = 0;
+        { // run a few blocks and look at the modulation offset
+            AudioBuffer<float> b (2, block); MidiBuffer m;
+            for (int k = 0; k < 40; ++k) { b.clear(); p.processBlock (b, m); maxOff = jmax (maxOff, std::abs (p.getModOffset (hg::pid::pitch))); }
+        }
+        const bool ok = slot == 0 && r.finite && relDiff (out, plain, (int) sr) > 0.1 && maxOff > 0.2f;
+        std::printf ("[%s] mod matrix LFO1 -> Pitch (slot %d, max offset %.2f)\n", ok ? " OK " : "FAIL", slot, maxOff);
+        if (! ok) ++failures;
+    }
+
+    // 4e) sequencer: all steps off -> dry signal, steps on -> effect
+    {
+        p.presets.loadFactory (11);   // Stutter 1/16
+        for (int st = 0; st < HeisenBoxProcessor::kSteps; ++st)
+            for (int lane = 0; lane < HeisenBoxProcessor::NumLanes; ++lane) p.setStep (st, lane, 0);
+        setP (hg::pid::seqOn, 1.0f);
+        p.prepareToPlay (sr, block);
+        AudioBuffer<float> out;
+        render (p, input, out);
+        const double offErr = relDiff (out, input, (int) (sr * 0.1));
+        for (int st = 0; st < HeisenBoxProcessor::kSteps; st += 2) { p.setStep (st, HeisenBoxProcessor::Trig, 1); p.setStep (st, HeisenBoxProcessor::Reps, 4); }
+        p.setStep (4, HeisenBoxProcessor::Rev, 1);
+        p.prepareToPlay (sr, block);
+        AudioBuffer<float> out2;
+        const auto r = render (p, input, out2);
+        const double onErr = relDiff (out2, input, (int) (sr * 0.1));
+        const bool ok = offErr < 1e-4 && onErr > 0.1 && r.finite;
+        std::printf ("[%s] sequencer (all off: %.5f, steps on: %.3f)\n", ok ? " OK " : "FAIL", offErr, onErr);
+        if (! ok) ++failures;
+
+        // state round trip of the pattern
+        MemoryBlock mb; p.getStateInformation (mb);
+        p.setStep (0, HeisenBoxProcessor::Trig, 0);
+        p.setStateInformation (mb.getData(), (int) mb.getSize());
+        const bool ok2 = p.getStep (0, HeisenBoxProcessor::Trig) == 1 && p.getStep (4, HeisenBoxProcessor::Rev) == 1
+                      && p.getStep (2, HeisenBoxProcessor::Reps) == 4;
+        std::printf ("[%s] sequencer pattern saved in state\n", ok2 ? " OK " : "FAIL");
+        if (! ok2) ++failures;
+        setP (hg::pid::seqOn, 0.0f);
+    }
+
+    // 4f) MIDI gate: no note -> dry, note held -> grains
+    {
+        p.presets.loadFactory (7);   // Octave Up
+        setP (hg::pid::midiMode, 1.0f);
+        p.prepareToPlay (sr, block);
+        AudioBuffer<float> out (input);
+        MidiBuffer midi;
+        double dryErr = 0, dryRef = 1e-12, wetErr = 0, wetRef = 1e-12;
+        for (int pos = 0; pos + block <= out.getNumSamples(); pos += block)
+        {
+            midi.clear();
+            if (pos == (int) sr * 3 / block * block) midi.addEvent (MidiMessage::noteOn (1, 60, (uint8) 100), 10);
+            AudioBuffer<float> view (out.getArrayOfWritePointers(), 2, pos, block);
+            p.processBlock (view, midi);
+            for (int k = 0; k < block; ++k)
+            {
+                const double d = view.getSample (0, k) - input.getSample (0, pos + k);
+                const double rr = (double) input.getSample (0, pos + k) * input.getSample (0, pos + k);
+                if (pos > sr * 0.2 && pos < sr * 2.9) { dryErr += d * d; dryRef += rr; }
+                if (pos > sr * 3.5)                   { wetErr += d * d; wetRef += rr; }
+            }
+        }
+        const double a = std::sqrt (dryErr / dryRef), b = std::sqrt (wetErr / wetRef);
+        const bool ok = a < 1e-4 && b > 0.3 && p.isMidiActive();
+        std::printf ("[%s] MIDI gate (no note: %.5f, note held: %.3f)\n", ok ? " OK " : "FAIL", a, b);
+        if (! ok) ++failures;
+        setP (hg::pid::midiMode, 0.0f);
+    }
+
     // 5) optional editor snapshot
     if (argc > 1 && String (argv[1]) == "--snapshot")
     {
@@ -266,10 +364,20 @@ int main (int argc, char** argv)
         render (p, input, out);
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
         ed->setSize (HeisenBoxEditor::kW, HeisenBoxEditor::kH);
-        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         PNGImageFormat png;
-        auto f = outDir.getChildFile ("editor.png"); f.deleteFile();
-        if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+        auto* hed = dynamic_cast<HeisenBoxEditor*> (ed.get());
+        p.assignModulation (1, hg::pid::cutoff);
+        p.assignModulation (3, hg::pid::spray);
+        { AudioBuffer<float> b2; render (p, input, b2); }
+        for (int t = 0; t < 3; ++t)
+        {
+            hed->showTab (t);
+            MessageManager::getInstance()->runDispatchLoopUntil (300);
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            auto f = outDir.getChildFile (t == 0 ? "editor.png" : "editor-tab" + String (t) + ".png"); f.deleteFile();
+            if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+        }
+        hed->showTab (0);
 
         if (argc > 2 && String (argv[2]) == "--browser")
         {

@@ -20,7 +20,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override  { return false; }
+    bool acceptsMidi() const override  { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.5; }
@@ -60,23 +60,74 @@ public:
     bool isLocked (const juce::String& id) const { return locks.contains (id); }
     void toggleLock (const juce::String& id)     { if (isLocked (id)) locks.removeString (id); else locks.add (id); }
 
+    //== modulation matrix ===================================================
+    /** Assigns `source` (1..4) to the parameter; returns the slot or -1 if all slots are in use. */
+    int assignModulation (int source, const juce::String& targetId);
+    /** Current modulation offset (normalised) of a parameter, for the knob rings. */
+    float getModOffset (const juce::String& paramId) const;
+    float getSourceValue (int source) const { return juce::isPositiveAndBelow (source, 5) ? srcDisplay[(size_t) source].load() : 0.0f; }
+
+    //== step sequencer (pattern lives in the state, not in parameters) ======
+    static constexpr int kSteps = 16;
+    enum Lane { Trig = 0, Reps, Pitch, Rev, NumLanes };
+    int  getStep (int step, int lane) const { return seq[(size_t) lane][(size_t) step].load(); }
+    void setStep (int step, int lane, int value);   // message thread
+    int  getCurrentStep() const { return seqCurrent.load(); }
+    void seqFromState();                            // message thread
+    bool isMidiActive() const { return midiActive.load(); }
+
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
-    static constexpr int kMaxParams = 64;
+    static constexpr int kMaxParams = 96;
     struct MorphEntry { std::atomic<float>* raw; juce::RangedAudioParameter* param; bool discrete; bool morphable; };
     std::vector<MorphEntry> morphTable;
     std::array<std::atomic<float>, kMaxParams> bValues {};
     std::atomic<bool> hasB { false };
     std::atomic<float>* morphRaw = nullptr;
     float morphNow = 0.0f;
-    void updateMorph() { morphNow = hasB.load() && morphRaw != nullptr ? morphRaw->load() * 0.01f : 0.0f; }
+    void updateMorph();
     float P (std::atomic<float>* r) const;
 
     std::atomic<double> anchorRequest { -1.0 };
     void applyPendingAnchor();
 
     juce::StringArray locks;
+
+    // modulation matrix
+    struct ModSlotRaw { std::atomic<float>* src; std::atomic<float>* dst; std::atomic<float>* amt; };
+    std::array<ModSlotRaw, hg::pid::numModSlots> modSlots {};
+    std::array<int, hg::mod::targets.size()> targetTableIndex {};
+    std::array<float, kMaxParams> modOffset {};
+    std::array<std::atomic<float>, kMaxParams> modDisplay {};
+    std::array<std::atomic<float>, 5> srcDisplay {};
+    std::atomic<float>* lfo1RateRaw {}; std::atomic<float>* lfo1ShapeRaw {};
+    std::atomic<float>* lfo2RateRaw {}; std::atomic<float>* lfo2ShapeRaw {};
+    std::atomic<float>* rndRateRaw {};
+    double lfo1Phase = 0.0, lfo2Phase = 0.0, rndPhase = 0.0;
+    float sh1 = 0.0f, sh2 = 0.0f, rndValue = 0.0f, rndTarget = 0.0f, envValue = 0.0f;
+    juce::Random modRandom { 77 };
+    int morphIndex = -1;
+    int tableIndexOf (const juce::String& id) const;
+    void updateModulation (int numSamples, bool sync, bool playing, bool hasPpq, double ppq, double beatsPerSample,
+                           const juce::AudioBuffer<float>& input);
+
+    // sequencer
+    std::array<std::array<std::atomic<int>, kSteps>, NumLanes> seq {};
+    std::atomic<int> seqCurrent { -1 };
+    juce::int64 lastSeqIndex = std::numeric_limits<juce::int64>::min();
+    double seqFreePos = 0.0;
+    bool stepActive = false;
+    int  activeStep = -1;
+    float seqWet = 1.0f;
+    void seqToState();
+
+    // MIDI
+    std::array<bool, 128> notesHeld {};
+    int heldCount = 0, midiPitch = 0;
+    bool midiFreeze = false;
+    float midiGate = 1.0f;
+    std::atomic<bool> midiActive { false };
 
     struct Raw
     {
@@ -93,6 +144,7 @@ private:
         std::atomic<float>* density{}; std::atomic<float>* spray{}; std::atomic<float>* width{};
         std::atomic<float>* shape{}; std::atomic<float>* scale{}; std::atomic<float>* feedback{};
         std::atomic<float>* diffusion{}; std::atomic<float>* transient{};
+        std::atomic<float>* seqOn{}; std::atomic<float>* seqRate{}; std::atomic<float>* seqSteps{}; std::atomic<float>* midiMode{};
     } raw;
 
     // simple modulators
