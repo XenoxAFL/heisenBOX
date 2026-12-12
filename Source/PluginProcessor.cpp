@@ -67,6 +67,7 @@ HeisenBoxProcessor::HeisenBoxProcessor()
     for (int st : defaultTrig) seq[Trig][(size_t) st].store (1);
     seqToState();
     presets.onStateLoaded = [this] { seqFromState(); };
+    apvts.state.addListener (this);
 }
 
 int HeisenBoxProcessor::tableIndexOf (const juce::String& id) const
@@ -222,13 +223,20 @@ void HeisenBoxProcessor::setStep (int step, int lane, int value)
     seqToState();
 }
 
-void HeisenBoxProcessor::seqToState()
+void HeisenBoxProcessor::seqToState (juce::UndoManager* um)
 {
     juce::StringArray steps;
     for (int st = 0; st < kSteps; ++st)
         steps.add (juce::String (seq[Trig][(size_t) st].load()) + "," + juce::String (seq[Reps][(size_t) st].load()) + ","
                    + juce::String (seq[Pitch][(size_t) st].load()) + "," + juce::String (seq[Rev][(size_t) st].load()));
-    apvts.state.setProperty ("seq", steps.joinIntoString (";"), nullptr);
+    apvts.state.setProperty ("seq", steps.joinIntoString (";"), um);
+}
+
+void HeisenBoxProcessor::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& prop)
+{
+    // keeps the pattern in sync when the "seq" property changes outside setStep (undo/redo of a dice roll)
+    if (prop == juce::Identifier ("seq") && tree == apvts.state)
+        seqFromState();
 }
 
 void HeisenBoxProcessor::seqFromState()
@@ -278,7 +286,7 @@ void HeisenBoxProcessor::applyPendingAnchor()
 void HeisenBoxProcessor::randomise()
 {
     juce::Random rnd;
-    auto set = [this] (const char* id, float plain)
+    auto set = [this] (const juce::String& id, float plain)
     {
         if (isLocked (id)) return;
         if (auto* p = apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (plain));
@@ -318,6 +326,90 @@ void HeisenBoxProcessor::randomise()
     set (pid::resonance, range (0.0f, 70.0f));
     set (pid::lfoDepth, chance (0.5f) ? 0.0f : range (10.0f, 80.0f));
     set (pid::lfoRate, range (0.1f, 0.8f));
+
+    // ---- modulation matrix (optional)
+    if (getDiceInclude (DiceMatrix))
+    {
+        set (pid::lfo1Rate, range (0.1f, 0.75f));
+        set (pid::lfo1Shape, (float) rnd.nextInt (5));
+        set (pid::lfo2Rate, range (0.2f, 0.9f));
+        set (pid::lfo2Shape, (float) rnd.nextInt (5));
+        set (pid::rndRate, range (0.2f, 0.85f));
+
+        // targets: never a locked knob, never Mix, Morph only when a B snapshot exists
+        juce::Array<int> candidates;
+        for (int t = 0; t < (int) mod::targets.size(); ++t)
+        {
+            const juce::String id (mod::targets[(size_t) t].id);
+            if (isLocked (id) || id == pid::mix || (id == pid::morph && ! hasB.load())) continue;
+            candidates.add (t);
+        }
+        for (int i = candidates.size() - 1; i > 0; --i)
+            candidates.swap (i, rnd.nextInt (i + 1));
+
+        const int count = juce::jmin (candidates.size(), 1 + rnd.nextInt (4));
+        for (int i = 0; i < pid::numModSlots; ++i)
+        {
+            if (i < count)
+            {
+                const int t = candidates[i];
+                const bool isPitch = juce::String (mod::targets[(size_t) t].id) == pid::pitch;
+                const float amount = (isPitch ? range (4.0f, 20.0f) : range (15.0f, 60.0f)) * (chance (0.3f) ? -1.0f : 1.0f);
+                set (pid::modDst (i), (float) t);
+                set (pid::modAmt (i), amount);
+                set (pid::modSrc (i), pick ({ 1.0f, 1.0f, 2.0f, 2.0f, 4.0f, 4.0f, 3.0f }));
+            }
+            else
+            {
+                set (pid::modSrc (i), 0.0f);
+            }
+        }
+    }
+
+    // ---- sequencer (optional)
+    if (getDiceInclude (DiceSeq))
+    {
+        set (pid::seqOn, 1.0f);
+        set (pid::seqRate, pick ({ 1.0f, 1.0f, 1.0f, 0.0f, 2.0f }));   // mostly 1/16
+        set (pid::seqSteps, pick ({ 3.0f, 3.0f, 3.0f, 1.0f }));        // mostly 16 steps
+
+        const int scaleMode = (int) apvts.getRawParameterValue (pid::scale)->load();
+        auto pitchJump = [&]() -> int
+        {
+            switch (scaleMode)
+            {
+                case 6:  return (int) pick ({ 12.0f, -12.0f });
+                case 5:  return (int) pick ({ 7.0f, -5.0f, 12.0f, -12.0f });
+                case 0:  return (int) pick ({ 12.0f, -12.0f, 7.0f, -5.0f, 5.0f });
+                default: return (int) pick ({ 12.0f, -12.0f, 7.0f, -5.0f, 5.0f, 3.0f, -2.0f, 2.0f });
+            }
+        };
+
+        std::array<std::array<int, kSteps>, NumLanes> pat {};
+        int triggers = 0;
+        for (int st = 0; st < kSteps; ++st)
+        {
+            const float p = st % 4 == 0 ? 0.35f : (st % 2 == 1 ? 0.55f : 0.4f);   // bias towards off-beats
+            if (! chance (p)) continue;
+            ++triggers;
+            pat[Trig][(size_t) st]  = 1;
+            pat[Reps][(size_t) st]  = chance (0.6f) ? 0 : (int) pick ({ 2.0f, 2.0f, 4.0f, 4.0f, 8.0f });
+            pat[Pitch][(size_t) st] = chance (0.75f) ? 0 : pitchJump();
+            pat[Rev][(size_t) st]   = chance (0.15f) ? 1 : 0;
+        }
+        for (int st = 0; triggers < 3 && st < kSteps; st += 3)
+            if (pat[Trig][(size_t) st] == 0) { pat[Trig][(size_t) st] = 1; ++triggers; }
+
+        for (int lane = 0; lane < NumLanes; ++lane)
+            for (int st = 0; st < kSteps; ++st)
+                seq[(size_t) lane][(size_t) st].store (pat[(size_t) lane][(size_t) st]);
+    }
+
+    // flush the parameter changes into the state now, so that they land in the same undo step
+    apvts.copyState();
+    if (getDiceInclude (DiceSeq))
+        seqToState (&undoManager);
+
     undoManager.beginNewTransaction();
     presets.setCurrent ("Dice", "OTHER", false, -1);
 }

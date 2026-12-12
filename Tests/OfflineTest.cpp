@@ -298,6 +298,95 @@ int main (int argc, char** argv)
         return std::sqrt (err / ref);
     };
 
+    // 4c2) dice with MTX / SEQ scopes (issue #1)
+    {
+        auto* mm = MessageManager::getInstance();
+        auto snapshot = [&p]
+        {
+            String str;
+            for (int i = 0; i < hg::pid::numModSlots; ++i)
+                str << (int) p.apvts.getRawParameterValue (hg::pid::modSrc (i))->load() << "/"
+                    << (int) p.apvts.getRawParameterValue (hg::pid::modDst (i))->load() << "/"
+                    << p.apvts.getRawParameterValue (hg::pid::modAmt (i))->load() << " ";
+            str << "| " << p.apvts.state.getProperty ("seq").toString()
+                << " | seqOn " << p.apvts.getRawParameterValue (hg::pid::seqOn)->load();
+            return str;
+        };
+        auto matrixPart = [] (const String& s) { return s.upToFirstOccurrenceOf ("|", false, false); };
+        auto seqPart    = [] (const String& s) { return s.fromFirstOccurrenceOf ("|", false, false); };
+
+        p.presets.loadFactory (0);
+        mm->runDispatchLoopUntil (100);
+
+        // a) both scopes off: matrix and sequencer untouched
+        p.setDiceInclude (HeisenBoxProcessor::DiceMatrix, false);
+        p.setDiceInclude (HeisenBoxProcessor::DiceSeq, false);
+        const auto before = snapshot();
+        for (int k = 0; k < 10; ++k) p.randomise();
+        const bool offOk = snapshot() == before;
+
+        // b) MTX on, with locked knobs: slots filled, locked parameters never targeted
+        p.toggleLock (hg::pid::cutoff);
+        p.toggleLock (hg::pid::pitch);
+        p.setDiceInclude (HeisenBoxProcessor::DiceMatrix, true);
+        bool mtxOk = true, anySlot = false;
+        for (int k = 0; k < 30; ++k)
+        {
+            p.randomise();
+            for (int i = 0; i < hg::pid::numModSlots; ++i)
+            {
+                if ((int) p.apvts.getRawParameterValue (hg::pid::modSrc (i))->load() == 0) continue;
+                anySlot = true;
+                const auto dst = String (hg::mod::targets[(size_t) (int) p.apvts.getRawParameterValue (hg::pid::modDst (i))->load()].id);
+                if (dst == hg::pid::cutoff || dst == hg::pid::pitch || dst == hg::pid::mix) mtxOk = false;
+            }
+        }
+        mtxOk = mtxOk && anySlot && seqPart (snapshot()) == seqPart (before);
+        p.toggleLock (hg::pid::cutoff);
+        p.toggleLock (hg::pid::pitch);
+
+        // c) SEQ on: new pattern, sequencer switched on, at least 3 triggers
+        p.setDiceInclude (HeisenBoxProcessor::DiceSeq, true);
+        const auto seqBefore = seqPart (snapshot());
+        p.randomise();
+        int trig = 0;
+        for (int st = 0; st < HeisenBoxProcessor::kSteps; ++st) trig += p.getStep (st, HeisenBoxProcessor::Trig);
+        const bool seqOk = seqPart (snapshot()) != seqBefore && p.apvts.getRawParameterValue (hg::pid::seqOn)->load() > 0.5f && trig >= 3;
+
+        // d) one undo step reverts parameters, matrix and pattern
+        mm->runDispatchLoopUntil (100);
+        p.undoManager.beginNewTransaction();
+        const auto beforeRoll = snapshot();
+        const float repBefore = p.apvts.getRawParameterValue (hg::pid::xfade)->load();
+        p.randomise();
+        mm->runDispatchLoopUntil (100);
+        const auto afterRoll = snapshot();
+        p.undoManager.undo();
+        mm->runDispatchLoopUntil (100);
+        const bool undoOk = afterRoll != beforeRoll && snapshot() == beforeRoll
+                         && std::abs (p.apvts.getRawParameterValue (hg::pid::xfade)->load() - repBefore) < 0.01f;
+        p.undoManager.redo();
+        mm->runDispatchLoopUntil (100);
+        const bool redoOk = snapshot() == afterRoll;
+
+        // e) scope switches are stored in the plugin state
+        MemoryBlock mb; p.getStateInformation (mb);
+        p.setDiceInclude (HeisenBoxProcessor::DiceMatrix, false);
+        p.setDiceInclude (HeisenBoxProcessor::DiceSeq, false);
+        p.setStateInformation (mb.getData(), (int) mb.getSize());
+        const bool stateOk = p.getDiceInclude (HeisenBoxProcessor::DiceMatrix) && p.getDiceInclude (HeisenBoxProcessor::DiceSeq);
+
+        const bool ok = offOk && mtxOk && seqOk && undoOk && redoOk && stateOk;
+        std::printf ("[%s] dice scopes (off %d, mtx %d, seq %d, undo %d, redo %d, state %d)\n", ok ? " OK " : "FAIL",
+                     offOk, mtxOk, seqOk, undoOk, redoOk, stateOk);
+        if (! ok) ++failures;
+
+        p.setDiceInclude (HeisenBoxProcessor::DiceMatrix, false);
+        p.setDiceInclude (HeisenBoxProcessor::DiceSeq, false);
+        p.presets.loadFactory (0);
+        mm->runDispatchLoopUntil (100);
+    }
+
     // 4d) modulation matrix
     {
         p.presets.loadFactory (0);

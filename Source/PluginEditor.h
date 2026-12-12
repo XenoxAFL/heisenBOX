@@ -62,6 +62,7 @@ private:
     // undo / redo / dice
     hg::ui::IconButton undoBtn { hg::ui::IconButton::Icon::Undo }, redoBtn { hg::ui::IconButton::Icon::Redo },
                        diceBtn { hg::ui::IconButton::Icon::Dice };
+    hg::ui::PillButton diceMtx { "MTX" }, diceSeq { "SEQ" };
 
     // bottom tabs: Modulation | Matrix | Sequencer
     hg::ui::Segmented tabs;
