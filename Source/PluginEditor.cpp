@@ -83,13 +83,18 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     undoBtn.onClick = [this] { proc.undoManager.undo(); };
     redoBtn.onClick = [this] { proc.undoManager.redo(); };
     diceBtn.onClick = [this] { proc.randomise(); };
-    for (auto* c : std::initializer_list<juce::Component*> { &undoBtn, &redoBtn, &diceBtn })
+    diceMtx.setTooltip ("Dice also randomises the modulation matrix");
+    diceSeq.setTooltip ("Dice also randomises the step sequencer");
+    diceMtx.onClick = [this] { proc.setDiceInclude (HeisenBoxProcessor::DiceMatrix, ! proc.getDiceInclude (HeisenBoxProcessor::DiceMatrix)); };
+    diceSeq.onClick = [this] { proc.setDiceInclude (HeisenBoxProcessor::DiceSeq, ! proc.getDiceInclude (HeisenBoxProcessor::DiceSeq)); };
+    for (auto* c : std::initializer_list<juce::Component*> { &undoBtn, &redoBtn, &diceBtn, &diceMtx, &diceSeq })
         root.addAndMakeVisible (c);
 
     // dice locks on every knob
     for (auto* k : { &length, &repeats, &offset, &pitch, &xfade, &window, &lenModDepth, &lenModRate,
                      &pitchModDepth, &pitchModRate, &shuffle, &randomize, &gateDepth, &gateRate, &cutoff,
-                     &resonance, &lfoDepth, &lfoRate, &density, &spray, &width, &feedback, &diffusion, &transient })
+                     &resonance, &lfoDepth, &lfoRate, &density, &spray, &width, &feedback, &diffusion, &transient,
+                     &lfo1RateK, &lfo2RateK, &rndRateK })
     {
         const auto id = k->getName();
         k->isLocked   = [this, id] { return proc.isLocked (id); };
@@ -161,6 +166,8 @@ void HeisenBoxEditor::timerCallback()
     redoBtn.setEnabled (proc.undoManager.canRedo());
     swapAB.setToggleState (proc.hasMorphTarget(), juce::dontSendNotification);
     for (auto* k : allKnobs) k->refreshMod();
+    diceMtx.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceMatrix), juce::dontSendNotification);
+    diceSeq.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceSeq), juce::dontSendNotification);
     morph.setEnabled (proc.hasMorphTarget());
 }
 
@@ -216,9 +223,11 @@ void HeisenBoxEditor::layoutRoot()
 
     // buffer
     bufferView.setBounds (20, 248, kW - 40, 200);
-    undoBtn.setBounds (972, 254, 36, 36);
-    redoBtn.setBounds (1016, 254, 36, 36);
-    diceBtn.setBounds (1060, 254, 36, 36);
+    undoBtn.setBounds (846, 254, 36, 36);
+    redoBtn.setBounds (890, 254, 36, 36);
+    diceBtn.setBounds (946, 254, 36, 36);
+    diceMtx.setBounds (988, 257, 54, 30);
+    diceSeq.setBounds (1046, 257, 54, 30);
 
     // main panels
     const int py = 462, ph = 402;

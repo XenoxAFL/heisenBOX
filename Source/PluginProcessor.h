@@ -4,11 +4,12 @@
 #include "Params.h"
 #include "Presets.h"
 
-class HeisenBoxProcessor : public juce::AudioProcessor
+class HeisenBoxProcessor : public juce::AudioProcessor,
+                           private juce::ValueTree::Listener
 {
 public:
     HeisenBoxProcessor();
-    ~HeisenBoxProcessor() override = default;
+    ~HeisenBoxProcessor() override { apvts.state.removeListener (this); }
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
@@ -56,7 +57,11 @@ public:
     void requestAnchor (double pos01) { anchorRequest.store (juce::jlimit (0.0, 1.0, pos01)); }
 
     //== dice + locks ========================================================
+    /** Randomises the sound; matrix and sequencer only when included (see setDiceInclude). One undo step. */
     void randomise();
+    enum DiceScope { DiceMatrix = 0, DiceSeq };
+    bool getDiceInclude (int scope) const          { return (bool) apvts.state.getProperty (diceKey (scope), false); }
+    void setDiceInclude (int scope, bool include)  { apvts.state.setProperty (diceKey (scope), include, nullptr); }
     bool isLocked (const juce::String& id) const { return locks.contains (id); }
     void toggleLock (const juce::String& id)     { if (isLocked (id)) locks.removeString (id); else locks.add (id); }
 
@@ -120,7 +125,9 @@ private:
     bool stepActive = false;
     int  activeStep = -1;
     float seqWet = 1.0f;
-    void seqToState();
+    void seqToState (juce::UndoManager* um = nullptr);
+    static juce::Identifier diceKey (int scope)    { return scope == DiceMatrix ? "diceMtx" : "diceSeq"; }
+    void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
 
     // MIDI
     std::array<bool, 128> notesHeld {};
