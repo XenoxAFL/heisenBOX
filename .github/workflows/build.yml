@@ -1,0 +1,74 @@
+name: Build heisenBOX
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (Universal, VST3 + AU)
+            os: macos-14
+            cmake_args: -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+            artefact: heisenBOX-macOS
+          - name: Windows (x64, VST3)
+            os: windows-latest
+            cmake_args: -G "Visual Studio 17 2022" -A x64
+            artefact: heisenBOX-Windows
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build ${{ matrix.cmake_args }} -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4 --target HeisenBox_VST3 HeisenBox_Standalone $([ "$RUNNER_OS" = "macOS" ] && echo HeisenBox_AU)
+
+      - name: Ad-hoc sign (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd build/HeisenBox_artefacts/Release
+          codesign --force --deep -s - VST3/heisenBOX.vst3
+          codesign --force --deep -s - AU/heisenBOX.component
+          codesign --force --deep -s - Standalone/heisenBOX.app
+
+      - name: Validate with pluginval
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+            unzip -q pluginval.zip
+            PV=./pluginval.app/Contents/MacOS/pluginval
+          else
+            curl -sL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+            unzip -q pluginval.zip
+            PV=./pluginval.exe
+          fi
+          $PV --strictness-level 10 --validate-in-process --timeout-ms 300000 \
+              --validate "build/HeisenBox_artefacts/Release/VST3/heisenBOX.vst3"
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp -R build/HeisenBox_artefacts/Release/VST3/heisenBOX.vst3 dist/
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            cp -R build/HeisenBox_artefacts/Release/AU/heisenBOX.component dist/
+            cp -R build/HeisenBox_artefacts/Release/Standalone/heisenBOX.app dist/
+          else
+            cp build/HeisenBox_artefacts/Release/Standalone/heisenBOX.exe dist/
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artefact }}
+          path: dist

@@ -1,0 +1,194 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_extra/juce_gui_extra.h>
+#include "Presets.h"
+
+class HeisenBoxProcessor;
+
+namespace hg::ui
+{
+//==============================================================================
+namespace col
+{
+    inline const juce::Colour bg       { 0xff0a0a0a };
+    inline const juce::Colour panel    { 0xff131313 };
+    inline const juce::Colour border   { 0xff202020 };
+    inline const juce::Colour segBg    { 0xff151515 };
+    inline const juce::Colour segSel   { 0xff2e2e2e };
+    inline const juce::Colour knob     { 0xff222222 };
+    inline const juce::Colour track    { 0xff2a2a2a };
+    inline const juce::Colour accent   { 0xffe6944e };
+    inline const juce::Colour label    { 0xff8d8d8d };
+    inline const juce::Colour dim      { 0xff5c5c5c };
+    inline const juce::Colour text     { 0xfff2f2f2 };
+}
+
+enum class Weight { Medium, SemiBold, Bold };
+juce::Font font (Weight w, float height, float kerning = 0.0f);
+void drawSpaced (juce::Graphics&, const juce::String& text, juce::Rectangle<float> area,
+                 juce::Justification just, const juce::Font& f);
+
+void drawPanel (juce::Graphics&, juce::Rectangle<float> r, float radius = 14.0f);
+void drawSectionLabel (juce::Graphics&, const juce::String&, float x, float y, float w,
+                       juce::Justification just = juce::Justification::centredLeft);
+
+//==============================================================================
+class LookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    LookAndFeel();
+    void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
+                           float start, float end, juce::Slider&) override;
+    juce::Font getTextButtonFont (juce::TextButton&, int) override;
+    void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool over, bool down) override;
+    juce::Font getAlertWindowTitleFont() override;
+    juce::Font getAlertWindowMessageFont() override;
+    juce::Font getAlertWindowFont() override;
+    juce::Font getComboBoxFont (juce::ComboBox&) override;
+    juce::Font getPopupMenuFont() override;
+    void fillTextEditorBackground (juce::Graphics&, int w, int h, juce::TextEditor&) override;
+    void drawTextEditorOutline (juce::Graphics&, int w, int h, juce::TextEditor&) override;
+    void drawAlertBox (juce::Graphics&, juce::AlertWindow&, const juce::Rectangle<int>& textArea, juce::TextLayout&) override;
+    void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
+};
+
+//==============================================================================
+/** Rotary knob: label above, value text below (like outSIDer). */
+class Knob : public juce::Component
+{
+public:
+    Knob (juce::AudioProcessorValueTreeState&, const juce::String& paramID, const juce::String& label, bool bipolar = false);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    // dice lock (right-click on the knob)
+    std::function<bool()> isLocked;
+    std::function<void()> toggleLock;
+
+private:
+    void mouseDown (const juce::MouseEvent&) override;
+    juce::RangedAudioParameter& param;
+    juce::String labelText;
+    juce::Slider slider;
+    juce::AudioProcessorValueTreeState::SliderAttachment attachment;
+};
+
+/** Segmented pill selector bound to a choice or bool parameter. */
+class Segmented : public juce::Component
+{
+public:
+    Segmented (juce::RangedAudioParameter&, juce::StringArray labels);
+    Segmented (juce::StringArray labels, std::function<void (int)> onSelect); // unbound (UI-only)
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void setSelected (int i) { selected = i; repaint(); }
+    int  getSelected() const { return selected; }
+
+private:
+    juce::StringArray labels;
+    int selected = 0;
+    std::unique_ptr<juce::ParameterAttachment> attachment;
+    std::function<void (int)> onSelect;
+};
+
+/** Small pill text button (A/B etc.). */
+class PillButton : public juce::Button
+{
+public:
+    explicit PillButton (const juce::String& t) : juce::Button (t) {}
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+};
+
+/** Orange pill toggle bound to a bool parameter. */
+class Toggle : public juce::Component
+{
+public:
+    explicit Toggle (juce::RangedAudioParameter&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+private:
+    bool on = false;
+    juce::ParameterAttachment attachment;
+};
+
+//==============================================================================
+/** Realtime view of the recording buffer with write head and grain play heads. */
+class BufferView : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    explicit BufferView (HeisenBoxProcessor&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override { hoverX = -1.0f; }
+
+private:
+    void timerCallback() override;
+    void scrubTo (float x);
+    HeisenBoxProcessor& proc;
+    juce::Rectangle<float> waveArea;
+    float dragX = -1.0f, hoverX = -1.0f, flash = 0.0f;
+};
+
+//==============================================================================
+class IconButton : public juce::Button
+{
+public:
+    enum class Icon { Prev, Next, Save, Undo, Redo, Dice };
+    explicit IconButton (Icon i) : juce::Button ({}), icon (i) {}
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+
+private:
+    Icon icon;
+};
+
+class PresetBar : public juce::Component, private juce::ChangeListener
+{
+public:
+    PresetBar (PresetManager&, std::function<void()> openBrowser, std::function<void()> save);
+    ~PresetBar() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { repaint(); }
+    PresetManager& pm;
+    IconButton prev { IconButton::Icon::Prev }, next { IconButton::Icon::Next }, save { IconButton::Icon::Save };
+    juce::Rectangle<int> boxArea;
+    std::function<void()> openBrowser;
+};
+
+//==============================================================================
+class PresetBrowser : public juce::Component
+{
+public:
+    explicit PresetBrowser (PresetManager&);
+    ~PresetBrowser() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void refresh();
+    std::function<void()> onClose;
+
+private:
+    class Grid;
+    void rebuild();
+    juce::Rectangle<int> panelArea() const;
+
+    PresetManager& pm;
+    juce::Array<PresetInfo> all;
+    juce::String category { "ALL" };
+    Segmented source;
+    juce::TextEditor search;
+    juce::Viewport viewport;
+    std::unique_ptr<Grid> grid;
+    juce::TextButton showFolder { "Show folder" }, close { "Close" };
+    juce::Array<juce::Rectangle<int>> categoryRows;
+    int visibleCount = 0;
+};
+} // namespace hg::ui

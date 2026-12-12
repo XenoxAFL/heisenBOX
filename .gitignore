@@ -1,0 +1,6 @@
+build/
+test-output/
+.DS_Store
+*.user
+.vs/
+.vscode/
