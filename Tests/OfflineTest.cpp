@@ -649,6 +649,32 @@ int main (int argc, char** argv)
             auto f2 = outDir.getChildFile ("browser.png"); f2.deleteFile();
             if (auto os = f2.createOutputStream()) png.writeImageToStream (img2, *os);
         }
+        // window size is remembered (per instance via the state, and as default for new instances)
+        {
+            const int wantW = 1100, wantH = juce::roundToInt (1100.0 * HeisenBoxEditor::kH / HeisenBoxEditor::kW);
+            ed->setSize (wantW, wantH);
+            ed.reset();
+            ed.reset (p.createEditor());                        // close + reopen
+            const bool reopenOk = ed->getWidth() == wantW && ed->getHeight() == wantH;
+
+            MemoryBlock mb; p.getStateInformation (mb);
+            ed.reset();
+            HeisenBoxProcessor p2;                               // e.g. project reloaded
+            p2.setStateInformation (mb.getData(), (int) mb.getSize());
+            std::unique_ptr<AudioProcessorEditor> ed2 (p2.createEditor());
+            const bool stateOk = ed2->getWidth() == wantW;
+            ed2.reset();
+
+            HeisenBoxProcessor p3;                               // fresh instance -> last used size
+            std::unique_ptr<AudioProcessorEditor> ed3 (p3.createEditor());
+            const bool defaultOk = ed3->getWidth() == wantW;
+            ed3.reset();
+
+            const bool ok = reopenOk && stateOk && defaultOk;
+            std::printf ("[%s] window size remembered (reopen %d, project %d, new instance %d)\n", ok ? " OK " : "FAIL",
+                         reopenOk, stateOk, defaultOk);
+            if (! ok) ++failures;
+        }
         std::printf ("editor snapshot written\n");
     }
 

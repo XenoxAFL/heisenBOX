@@ -46,6 +46,10 @@ public:
     hg::GrainEngine engine;
 
     double getHostBpm() const { return hostBpm.load(); }
+
+    //== editor size: stored per instance (state) and as default for new instances
+    int  getSavedEditorWidth (int fallback) const;
+    void setSavedEditorWidth (int width);
     bool consumeOnsetFlash() { return onsetFlash.exchange (0) != 0; }
 
     //== Morph A <-> B (A = current parameters, B = stored snapshot) =========
