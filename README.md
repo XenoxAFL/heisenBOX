@@ -1,3 +1,4 @@
+<img width="1023" height="884" alt="Bildschirmfoto 2026-12-12 um 22 48 16" src="https://github.com/user-attachments/assets/d50dea1c-bb3c-4481-b994-e35c4d1075df" />
 # heisenBOX – Granular Buffer Effect
 
 **Particular Sound** · VST3 / AU / CLAP / Standalone · macOS (Universal) & Windows
