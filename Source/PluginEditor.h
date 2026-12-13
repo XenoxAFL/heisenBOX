@@ -39,6 +39,7 @@ private:
     bool keyPressed (const juce::KeyPress&) override;
 
     HeisenBoxProcessor& proc;
+    bool sizeRestored = false;   // don't store sizes before the saved one was applied
     hg::ui::LookAndFeel laf;
     Root root { *this };
     juce::Image logo;

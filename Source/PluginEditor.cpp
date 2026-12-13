@@ -160,7 +160,13 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
         c->setFixedAspectRatio ((double) kW / (double) kH);
         c->setSizeLimits (kW / 2, kH / 2, kW * 4 / 3, kH * 4 / 3);
     }
-    setSize (kW * 7 / 10, kH * 7 / 10);
+    // restore the last window size (per project, otherwise the last size used)
+    {
+        const int minW = kW / 2, maxW = kW * 4 / 3;
+        const int w = juce::jlimit (minW, maxW, proc.getSavedEditorWidth (kW * 7 / 10));
+        setSize (w, juce::roundToInt ((double) w * kH / kW));
+        sizeRestored = true;
+    }
     setWantsKeyboardFocus (true);
     startTimerHz (30);
 }
@@ -220,6 +226,8 @@ void HeisenBoxEditor::resized()
 {
     root.setBounds (0, 0, kW, kH);
     root.setTransform (juce::AffineTransform::scale ((float) getWidth() / (float) kW));
+    if (sizeRestored)
+        proc.setSavedEditorWidth (getWidth());
 }
 
 void HeisenBoxEditor::layoutRoot()

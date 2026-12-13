@@ -283,6 +283,41 @@ void HeisenBoxProcessor::applyPendingAnchor()
         engine.setAnchorNormalised (req, P (raw.window) * sampleRate);
 }
 
+namespace
+{
+    std::unique_ptr<juce::PropertiesFile> openGlobalSettings()
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName     = "settings";
+        o.filenameSuffix      = ".xml";
+        o.folderName          = juce::String ("Particular Sound") + juce::File::getSeparatorString() + JucePlugin_Name;
+        o.osxLibrarySubFolder = "Application Support";
+        o.storageFormat       = juce::PropertiesFile::storeAsXML;
+        return std::make_unique<juce::PropertiesFile> (o);
+    }
+}
+
+int HeisenBoxProcessor::getSavedEditorWidth (int fallback) const
+{
+    // 1) this instance (saved with the project), 2) last size used anywhere, 3) default
+    const int own = (int) apvts.state.getProperty ("editorWidth", 0);
+    if (own > 0) return own;
+    if (auto settings = openGlobalSettings())
+        if (const int last = settings->getIntValue ("editorWidth", 0); last > 0) return last;
+    return fallback;
+}
+
+void HeisenBoxProcessor::setSavedEditorWidth (int width)
+{
+    if (width <= 0 || (int) apvts.state.getProperty ("editorWidth", 0) == width) return;
+    apvts.state.setProperty ("editorWidth", width, nullptr);
+    if (auto settings = openGlobalSettings())
+    {
+        settings->setValue ("editorWidth", width);
+        settings->saveIfNeeded();
+    }
+}
+
 void HeisenBoxProcessor::randomise()
 {
     juce::Random rnd;

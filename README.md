@@ -39,7 +39,7 @@ An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a sim
   - *Freeze:* a held key freezes the buffer.
   - Route a MIDI track to heisenBOX in your DAW. In Logic, insert it as a "MIDI-controlled effect".
 
-Click the Particular Sound logo to open the credits; the version number is shown next to it.
+Click the Particular Sound logo to open the credits; the version number is shown next to it. The window can be resized; its size is saved with the project and used as the default for new instances.
 
 Double-click a control to reset it to its default. MIDI learn works through your DAW's controller assignment; all parameters are automatable.
 
