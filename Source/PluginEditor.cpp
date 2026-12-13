@@ -40,7 +40,7 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
       feedback (p.apvts, pid::feedback, "Feedback"),
       diffusion (p.apvts, pid::diffusion, "Diffusion"),
       transient (p.apvts, pid::transient, "Transient"),
-      tabs (juce::StringArray { "Modulation", "Matrix", "Sequencer" }, [this] (int t) { showTab (t); }),
+      tabs (juce::StringArray { "Modulation", "Matrix", "Sequencer", "FX" }, [this] (int t) { showTab (t); }),
       lfo1Src (p, 1, "LFO 1", true), lfo2Src (p, 2, "LFO 2", true), envSrc (p, 3, "Envelope", false), rndSrc (p, 4, "Random", true),
       lfo1RateK (p.apvts, pid::lfo1Rate, "Rate"), lfo2RateK (p.apvts, pid::lfo2Rate, "Rate"), rndRateK (p.apvts, pid::rndRate, "Rate"),
       seqOn (*p.apvts.getParameter (pid::seqOn)),
@@ -48,6 +48,7 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
       seqSteps (*p.apvts.getParameter (pid::seqSteps), { "4", "8", "12", "16" }),
       midiMode (*p.apvts.getParameter (pid::midiMode), { "Off", "Gate", "Pitch", "Freeze" }),
       stepGrid (p),
+      fxGrid (p),
       browser (p.presets)
 {
     setLookAndFeel (&laf);
@@ -91,7 +92,9 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     diceSeq.setTooltip ("Dice also randomises the step sequencer");
     diceMtx.onClick = [this] { proc.setDiceInclude (HeisenBoxProcessor::DiceMatrix, ! proc.getDiceInclude (HeisenBoxProcessor::DiceMatrix)); };
     diceSeq.onClick = [this] { proc.setDiceInclude (HeisenBoxProcessor::DiceSeq, ! proc.getDiceInclude (HeisenBoxProcessor::DiceSeq)); };
-    for (auto* c : std::initializer_list<juce::Component*> { &undoBtn, &redoBtn, &diceBtn, &diceMtx, &diceSeq })
+    diceFx.setTooltip ("Dice also randomises the FX section (knobs and grid)");
+    diceFx.onClick  = [this] { proc.setDiceInclude (HeisenBoxProcessor::DiceFx, ! proc.getDiceInclude (HeisenBoxProcessor::DiceFx)); };
+    for (auto* c : std::initializer_list<juce::Component*> { &undoBtn, &redoBtn, &diceBtn, &diceMtx, &diceSeq, &diceFx })
         root.addAndMakeVisible (c);
 
     // freeze quantisation (#3)
@@ -134,6 +137,25 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     };
     stepGrid.isLockMode = [this] { return pLockMode; };
     tabComponents[2] = { &seqOn, &seqRate, &seqSteps, &midiMode, &stepGrid, &pLockBtn };
+
+    // FX tab (#7)
+    fxGrid.onSelectFx = [this] (int f) { selectFx (f); };
+    tabComponents[3] = { &fxGrid };
+    for (int f = 0; f < (int) hg::NumFx; ++f)
+    {
+        holdPads.push_back (std::make_unique<hg::ui::HoldPad> (proc, f));
+        tabComponents[3].add (holdPads.back().get());
+        for (int k = 0; k < 3; ++k)
+        {
+            fxKnobs.push_back (std::make_unique<hg::ui::Knob> (proc.apvts, fx::paramIds[(size_t) f][(size_t) k],
+                                                               fx::knobLabels[(size_t) f][(size_t) k]));
+            auto* kn = fxKnobs.back().get();
+            const auto id = kn->getName();
+            kn->isLocked   = [this, id] { return proc.isLocked (id); };
+            kn->toggleLock = [this, id] { proc.toggleLock (id); };
+            root.addChildComponent (kn);
+        }
+    }
     for (auto& list : tabComponents)
         for (auto* c : list) root.addChildComponent (c);
 
@@ -207,6 +229,7 @@ void HeisenBoxEditor::timerCallback()
     }
     diceMtx.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceMatrix), juce::dontSendNotification);
     diceSeq.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceSeq), juce::dontSendNotification);
+    diceFx.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceFx), juce::dontSendNotification);
     morph.setEnabled (proc.hasMorphTarget());
 }
 
@@ -221,12 +244,22 @@ void HeisenBoxEditor::showCredits (bool show)
     }
 }
 
+void HeisenBoxEditor::selectFx (int f)
+{
+    selectedFx = juce::jlimit (0, (int) hg::NumFx - 1, f);
+    fxGrid.selectedFx = selectedFx;
+    for (size_t i = 0; i < fxKnobs.size(); ++i)
+        fxKnobs[i]->setVisible (currentTab == 3 && (int) i / 3 == selectedFx);
+    root.repaint();
+}
+
 void HeisenBoxEditor::showTab (int t)
 {
     currentTab = t;
     tabs.setSelected (t);
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         for (auto* c : tabComponents[i]) c->setVisible (i == t);
+    selectFx (selectedFx);
     root.repaint();
 }
 
@@ -275,12 +308,13 @@ void HeisenBoxEditor::layoutRoot()
 
     // buffer
     bufferView.setBounds (20, 248, kW - 40, 200);
-    undoBtn.setBounds (846, 254, 36, 36);
-    redoBtn.setBounds (890, 254, 36, 36);
-    diceBtn.setBounds (946, 254, 36, 36);
-    diceMtx.setBounds (988, 257, 54, 30);
+    undoBtn.setBounds (788, 254, 36, 36);
+    redoBtn.setBounds (832, 254, 36, 36);
+    diceBtn.setBounds (888, 254, 36, 36);
+    diceMtx.setBounds (930, 257, 54, 30);
+    diceFx.setBounds (1046, 257, 54, 30);
     if (freezeQuant != nullptr) freezeQuant->setBounds (270, 254, 240, 36);
-    diceSeq.setBounds (1046, 257, 54, 30);
+    diceSeq.setBounds (988, 257, 54, 30);
 
     // main panels
     const int py = 462, ph = 402;
@@ -323,7 +357,7 @@ void HeisenBoxEditor::layoutRoot()
     // bottom panel with tabs
     const int my = 878, mh = 254;
     modPanel = { 20.0f, (float) my, (float) kW - 40.0f, (float) mh };
-    tabs.setBounds (40, my + 14, 480, 42);
+    tabs.setBounds (40, my + 14, 600, 42);
     const int y0 = my + 66;
 
     // tab 0: classic modulators
@@ -377,6 +411,13 @@ void HeisenBoxEditor::layoutRoot()
     seqRow ("Steps", seqSteps, y0 + 88, 230);
     seqRow ("MIDI",  midiMode, y0 + 134, 230);
     stepGrid.setBounds (376, y0 - 4, kW - 44 - 376, 180);
+
+    // tab 3: FX
+    for (int f = 0; f < (int) holdPads.size(); ++f)
+        holdPads[(size_t) f]->setBounds (44, y0 - 4 + f * 36, 70, 30);
+    fxGrid.setBounds (126, y0 - 4, 740, 5 * 36 - 6);
+    for (size_t i = 0; i < fxKnobs.size(); ++i)
+        fxKnobs[i]->setBounds (900 + (int) (i % 3) * 124, y0 + 22, 120, 150);
 
     browser.setBounds (0, 0, kW, kH);
     if (logo.isValid())
@@ -442,6 +483,14 @@ void HeisenBoxEditor::paintRoot (juce::Graphics& g)
         g.setColour (pLockMode ? juce::Colours::transparentBlack : col::dim);
         drawSpaced (g, "DRAG A SOURCE ONTO ANY KNOB", { 880.0f, modPanel.getY() + 26.0f, 396.0f, 18.0f },
                     juce::Justification::centredRight, font (Weight::SemiBold, 11.5f, 0.18f));
+    }
+    if (currentTab == 3)
+    {
+        g.setColour (col::label);
+        drawSpaced (g, fx::names[selectedFx].toUpperCase(), { 900.0f, modPanel.getY() + 64.0f, 372.0f, 18.0f },
+                    juce::Justification::centred, font (Weight::SemiBold, 13.0f, 0.22f));
+        g.setColour (col::border);
+        g.drawVerticalLine (884, modPanel.getY() + 70.0f, modPanel.getBottom() - 20.0f);
     }
     if (pLockMode)
     {
