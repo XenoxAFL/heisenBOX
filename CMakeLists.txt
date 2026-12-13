@@ -59,7 +59,12 @@ juce_add_plugin(HeisenBox
     AU_MAIN_TYPE              kAudioUnitType_MusicEffect
     DESCRIPTION               "Granular buffer effect")
 
+# Factory presets: every .hgpreset file in Presets/ is embedded into the plugin
+file(GLOB HG_FACTORY_PRESETS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Presets/*.hgpreset")
+list(SORT HG_FACTORY_PRESETS)
+
 juce_add_binary_data(HeisenBoxData SOURCES
+    ${HG_FACTORY_PRESETS}
     Resources/Logo.png
     Resources/Montserrat-Medium.ttf
     Resources/Montserrat-SemiBold.ttf

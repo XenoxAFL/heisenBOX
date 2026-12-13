@@ -1,5 +1,6 @@
 #include "Presets.h"
 #include "Params.h"
+#include "BinaryData.h"
 
 namespace hg
 {
@@ -114,7 +115,22 @@ namespace
     constexpr const char* kExt = ".hgpreset";
 }
 
-PresetManager::PresetManager (juce::AudioProcessorValueTreeState& s) : apvts (s) {}
+PresetManager::PresetManager (juce::AudioProcessorValueTreeState& s) : apvts (s)
+{
+    // factory presets embedded from the repository's Presets/ folder (sorted by file name)
+    for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
+    {
+        const juce::String file (BinaryData::originalFilenames[i]);
+        if (! file.endsWithIgnoreCase (kExt)) continue;
+        int size = 0;
+        if (auto* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], size))
+            if (auto xml = juce::XmlDocument::parse (juce::String::fromUTF8 (data, size)))
+                embedded.push_back ({ xml->getStringAttribute ("name", file.upToLastOccurrenceOf (".", false, false)),
+                                      xml->getStringAttribute ("category", "OTHER"), std::move (xml) });
+    }
+    std::sort (embedded.begin(), embedded.end(), [] (const Embedded& a, const Embedded& b)
+               { return a.name.compareIgnoreCase (b.name) < 0; });
+}
 
 const juce::StringArray& PresetManager::categories()
 {
@@ -131,13 +147,15 @@ juce::File PresetManager::userPresetFolder()
     return dir.getChildFile ("Particular Sound").getChildFile (JucePlugin_Name).getChildFile ("Presets");
 }
 
-int PresetManager::getNumFactory() const { return (int) factory().size(); }
+int PresetManager::getNumFactory() const { return (int) (factory().size() + embedded.size()); }
 
 juce::Array<PresetInfo> PresetManager::getAllPresets() const
 {
     juce::Array<PresetInfo> all;
     for (int i = 0; i < (int) factory().size(); ++i)
         all.add ({ factory()[(size_t) i].name, factory()[(size_t) i].category, true, i, {} });
+    for (size_t e = 0; e < embedded.size(); ++e)
+        all.add ({ embedded[e].name, embedded[e].category, true, (int) (factory().size() + e), {} });
 
     juce::Array<PresetInfo> user;
     auto folder = userPresetFolder();
@@ -172,6 +190,14 @@ void PresetManager::resetToDefaults()
 void PresetManager::loadFactory (int index)
 {
     const auto& list = factory();
+    if (index >= (int) list.size() && index < getNumFactory())
+    {
+        const auto& e = embedded[(size_t) (index - (int) list.size())];
+        if (apvts.undoManager != nullptr) apvts.undoManager->beginNewTransaction ("Load preset");
+        applyPresetXml (*e.xml);
+        setCurrent (e.name, e.category, false, index);
+        return;
+    }
     if (! juce::isPositiveAndBelow (index, (int) list.size())) return;
     const auto& fp = list[(size_t) index];
     if (apvts.undoManager != nullptr) apvts.undoManager->beginNewTransaction ("Load preset");
@@ -193,26 +219,32 @@ void PresetManager::load (const PresetInfo& info)
 
     if (auto xml = juce::XmlDocument::parse (info.file))
     {
-        if (auto* stateXml = xml->getChildByName (apvts.state.getType()))
+        if (xml->getChildByName (apvts.state.getType()) == nullptr) return;
+        if (apvts.undoManager != nullptr) apvts.undoManager->beginNewTransaction ("Load preset");
+        applyPresetXml (*xml);
+        setCurrent (info.name, info.category, true, -1);
+    }
+}
+
+void PresetManager::applyPresetXml (const juce::XmlElement& presetXml)
+{
+    auto* stateXml = presetXml.getChildByName (apvts.state.getType());
+    if (stateXml == nullptr) return;
+
+    resetToDefaults();
+    auto tree = juce::ValueTree::fromXml (*stateXml);
+    for (auto* p : apvts.processor.getParameters())
+    {
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
         {
-            if (apvts.undoManager != nullptr) apvts.undoManager->beginNewTransaction ("Load preset");
-            resetToDefaults();
-            auto tree = juce::ValueTree::fromXml (*stateXml);
-            for (auto* p : apvts.processor.getParameters())
-            {
-                if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
-                {
-                    auto child = tree.getChildWithProperty ("id", rp->paramID);
-                    if (child.isValid() && child.hasProperty ("value"))
-                        rp->setValueNotifyingHost (rp->convertTo0to1 ((float) child["value"]));
-                }
-            }
-            if (tree.hasProperty ("seq"))
-                apvts.state.setProperty ("seq", tree["seq"], nullptr);
-            if (onStateLoaded) onStateLoaded();
-            setCurrent (info.name, info.category, true, -1);
+            auto child = tree.getChildWithProperty ("id", rp->paramID);
+            if (child.isValid() && child.hasProperty ("value"))
+                rp->setValueNotifyingHost (rp->convertTo0to1 ((float) child["value"]));
         }
     }
+    if (tree.hasProperty ("seq"))
+        apvts.state.setProperty ("seq", tree["seq"], nullptr);
+    if (onStateLoaded) onStateLoaded();
 }
 
 bool PresetManager::saveUser (const juce::String& name, const juce::String& category)

@@ -39,6 +39,10 @@ public:
 
 private:
     void resetToDefaults();
+    void applyPresetXml (const juce::XmlElement& presetXml);   // parameters + sequencer pattern
+
+    struct Embedded { juce::String name, category; std::unique_ptr<juce::XmlElement> xml; };
+    std::vector<Embedded> embedded;                            // factory presets from Presets/*.hgpreset
     juce::AudioProcessorValueTreeState& apvts;
     juce::String currentName { "Init" }, currentCategory { "OTHER" };
     bool currentIsUser = false;

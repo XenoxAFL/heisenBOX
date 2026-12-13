@@ -51,9 +51,11 @@ Double-click a control to reset it to its default. MIDI learn works through your
 - **Sync + 1/16, Repeats 4**: stutter
 
 ### Presets
-31 factory presets in the categories CLOUD, STUTTER, STRETCH, PITCH, LO-FI, RHYTHM, TEXTURE and OTHER. Save your own presets with the disk icon. They are stored here:
+38 factory presets in the categories CLOUD, STUTTER, STRETCH, PITCH, LO-FI, RHYTHM, TEXTURE and OTHER. Save your own presets with the disk icon. They are stored here:
 - macOS: `~/Library/Application Support/Particular Sound/heisenBOX/Presets`
 - Windows: `%APPDATA%\Particular Sound\heisenBOX\Presets`
+
+**Adding factory presets:** every `.hgpreset` file in the repository's `Presets/` folder is embedded into the plugin at build time and shows up as a factory preset (category taken from the file). To add one, save it as a user preset in the plugin and copy the file from the user preset folder above into `Presets/`.
 
 ## Building
 
