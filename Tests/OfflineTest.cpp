@@ -172,6 +172,32 @@ int main (int argc, char** argv)
         writeWav (out, outDir.getChildFile (File::createLegalFileName (String (i + 1).paddedLeft ('0', 2) + " " + p.presets.getCurrentName().replace ("/", "-") + ".wav")));
     }
 
+    // 2b) presets embedded from Presets/*.hgpreset load with their parameters and pattern
+    {
+        int found = 0; bool valuesOk = true;
+        for (int i = 0; i < p.presets.getNumFactory(); ++i)
+        {
+            p.presets.loadFactory (i);
+            const auto name = p.presets.getCurrentName();
+            if (name == "Rauschenbach")
+            {
+                ++found;
+                valuesOk &= (int) p.apvts.getRawParameterValue (hg::pid::density)->load() == 8
+                          && std::abs (p.apvts.getRawParameterValue (hg::pid::pitch)->load() - 24.0f) < 0.01f
+                          && p.presets.getCurrentCategory() == "CLOUD";
+            }
+            if (name == "Background Mover")
+            {
+                ++found;
+                valuesOk &= p.apvts.getRawParameterValue (hg::pid::freeze)->load() < 0.5f          // freeze removed
+                          && p.getStep (5, HeisenBoxProcessor::Reps) == 8 && p.getStep (5, HeisenBoxProcessor::Pitch) == -5;
+            }
+        }
+        const bool ok = found == 2 && valuesOk;
+        std::printf ("[%s] embedded factory presets (%d total)\n", ok ? " OK " : "FAIL", p.presets.getNumFactory());
+        if (! ok) ++failures;
+    }
+
     // 3) parameter fuzz: random parameter jumps every block
     {
         Random rnd (42);
