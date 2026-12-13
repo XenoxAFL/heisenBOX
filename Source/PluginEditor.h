@@ -16,6 +16,8 @@ public:
     void paint (juce::Graphics&) override {}
     void resized() override;
     void showTab (int);
+    void showCredits (bool show);
+    bool isShowingCredits() const { return credits != nullptr && credits->isVisible(); }
 
 private:
     class Root : public juce::Component, public juce::DragAndDropContainer
@@ -86,6 +88,8 @@ private:
     juce::Array<hg::ui::Knob*> allKnobs;
 
     hg::ui::PresetBrowser browser;
+    hg::ui::ClickArea logoClick;
+    std::unique_ptr<hg::ui::CreditsOverlay> credits;
     std::unique_ptr<juce::AlertWindow> saveWindow;
 
     // section rectangles (design coordinates) for painting

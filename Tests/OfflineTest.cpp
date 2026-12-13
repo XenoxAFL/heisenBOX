@@ -590,6 +590,35 @@ int main (int argc, char** argv)
         }
         hed->showTab (0);
 
+        // credits overlay (#5): opens from the logo, closes with Esc / Close / click outside
+        hg::ui::CreditsOverlay* cr = nullptr;
+        std::function<void (Component*)> find = [&] (Component* c)
+        {
+            if (auto* x = dynamic_cast<hg::ui::CreditsOverlay*> (c)) cr = x;
+            for (auto* ch : c->getChildren()) find (ch);
+        };
+        find (ed.get());
+        hg::ui::ClickArea* logoArea = nullptr;
+        std::function<void (Component*)> findLogo = [&] (Component* c)
+        {
+            if (auto* x = dynamic_cast<hg::ui::ClickArea*> (c)) logoArea = x;
+            for (auto* ch : c->getChildren()) findLogo (ch);
+        };
+        findLogo (ed.get());
+        bool creditsOk = cr != nullptr && logoArea != nullptr && ! hed->isShowingCredits();
+        if (creditsOk)
+        {
+            logoArea->onClick();
+            creditsOk = hed->isShowingCredits();
+            MessageManager::getInstance()->runDispatchLoopUntil (200);
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            auto f = outDir.getChildFile ("credits.png"); f.deleteFile();
+            if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+            cr->keyPressed (KeyPress (KeyPress::escapeKey));
+            creditsOk = creditsOk && ! hed->isShowingCredits();
+        }
+        std::printf ("[%s] credits overlay opens from the logo and closes with Esc\n", creditsOk ? " OK " : "FAIL");
+        if (! creditsOk) ++failures;
         // beat grid + freeze quantise selector with a running (simulated) host
         {
             TestPlayHead ph2;
