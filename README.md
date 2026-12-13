@@ -27,7 +27,7 @@ An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a sim
 ### Modern additions
 - **Interactive buffer view:** grains are drawn as particles (buffer position, stereo position, envelope). In Sync mode with the host playing, beat and bar lines are shown. Click or drag in the waveform to set the play position (scrubbing). The dot next to "BUFFER" flashes on detected transients.
 - **Morph A ↔ B:** "→ B" stores the current sound as B. The morph slider blends continuously from A (the current controls) to B and can be automated. "A ⇄ B" swaps both sounds for comparison.
-- **Dice:** creates a random, musically useful sound. Right-click a knob to lock it against the dice (lock icon). The **MTX**, **SEQ** and **FX** toggles next to the dice decide whether it also rolls the modulation matrix (sources, targets, amounts, LFO rates/shapes – locked knobs are never targeted) the step sequencer (new pattern, rate and length) and the FX section (effect knobs and FX grid). A roll is always a single undo step.
+- **Dice:** creates a random, musically useful sound. Right-click a knob to lock it against the dice (lock icon). The **MTX**, **SEQ** and **FX** toggles next to the dice decide whether it also rolls the modulation matrix (sources, targets, amounts, LFO rates/shapes – locked knobs are never targeted), the step sequencer (new pattern, rate and length) and the FX section (effect knobs and FX grid). A roll is always a single undo step.
 - **Undo/redo:** arrows in the buffer view, or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z
 - **Bottom section with three tabs:**
   - *Modulation:* Length Mod, Pitch Mod, Gate, Filter and Filter LFO
