@@ -9,6 +9,23 @@ using namespace juce;
 
 namespace
 {
+    // simulated host transport
+    struct TestPlayHead : public AudioPlayHead
+    {
+        double ppq = 0.0, bpm = 120.0;
+        bool playing = true;
+        Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo info;
+            info.setBpm (bpm);
+            info.setPpqPosition (ppq);
+            info.setPpqPositionOfLastBarStart (std::floor (ppq / 4.0) * 4.0);
+            info.setTimeSignature (TimeSignature { 4, 4 });
+            info.setIsPlaying (playing);
+            return info;
+        }
+    };
+
     constexpr double sr = 48000.0;
     constexpr int block = 512;
 
@@ -387,6 +404,85 @@ int main (int argc, char** argv)
         mm->runDispatchLoopUntil (100);
     }
 
+    // 4c3) tempo-aware freeze + buffer in bars (issue #3)
+    {
+        TestPlayHead ph;
+        p.setPlayHead (&ph);
+        p.presets.loadFactory (0);
+        setP (hg::pid::sync, 1.0f);
+        auto* winPrm = p.apvts.getParameter (hg::pid::window);
+        winPrm->setValueNotifyingHost (hg::map::divNorm<5> (2));        // "1 Bar"
+        setP (hg::pid::freezeQuant, 2.0f);                              // Bar
+        setP (hg::pid::length, hg::map::divNorm<15> (hg::map::findLengthDiv ("1/16")));   // grain grid divides the bar
+        p.prepareToPlay (sr, block);
+
+        const double spb = sr * 60.0 / ph.bpm;                          // 24000 samples per beat
+        ph.ppq = 0.5;                                                   // transport starts in the middle of beat 1
+        AudioBuffer<float> b (2, block);
+        MidiBuffer m;
+        juce::int64 startWrite = 0;
+        int processed = 0;
+        bool requested = false, armedSeen = false;
+        juce::int64 frozenAt = -1;
+        for (int k = 0; k < 600 && frozenAt < 0; ++k)
+        {
+            if (! requested && ph.ppq >= 1.3) { setP (hg::pid::freeze, 1.0f); requested = true; }
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < block; ++i) b.setSample (c, i, input.getSample (c, (processed + i) % input.getNumSamples()));
+            const auto before = p.engine.getDisplayWrite();
+            p.processBlock (b, m);
+            armedSeen |= p.isFreezeArmed();
+            const auto after = p.engine.getDisplayWrite();
+            if (k == 0) startWrite = after - block;                     // display values are published per block
+            if (requested && after - before < block) frozenAt = after - startWrite;
+            processed += block;
+            ph.ppq += block / spb;
+        }
+        // the next bar line after ppq 1.3 is ppq 4.0 -> (4.0 - 0.5) beats after the start
+        const auto expected = (juce::int64) std::ceil ((4.0 - 0.5) * spb);
+        const double win = p.engine.getDisplayWindow();
+        const bool ok = armedSeen && frozenAt == expected && std::abs (win - 4.0 * spb) < 1.0 && ! p.isFreezeArmed();
+        std::printf ("[%s] freeze on the bar line (frozen after %lld samples, expected %lld; buffer %.0f = 1 bar)\n",
+                     ok ? " OK " : "FAIL", (long long) frozenAt, (long long) expected, win);
+        if (! ok) ++failures;
+
+        // the frozen loop repeats exactly every bar: compare two consecutive bars of output
+        AudioBuffer<float> out (2, ((int) (4.0 * spb) * 3 / block + 1) * block);   // whole blocks only
+        for (int pos = 0; pos + block <= out.getNumSamples(); pos += block)
+        {
+            AudioBuffer<float> view (out.getArrayOfWritePointers(), 2, pos, block);
+            view.clear();                                               // silence in -> only the frozen loop is heard
+            p.processBlock (view, m);
+            ph.ppq += block / spb;
+        }
+        const int bar = (int) (4.0 * spb);
+        double err = 0, ref = 1e-12;
+        for (int i = bar; i < 2 * bar; ++i)
+        {
+            const double d = out.getSample (0, i + bar) - out.getSample (0, i);
+            err += d * d; ref += (double) out.getSample (0, i) * out.getSample (0, i);
+        }
+        const double rel = std::sqrt (err / ref);
+        const bool loopOk = rel < 1e-3 && ref > 1.0;
+        std::printf ("[%s] frozen loop length is exactly one bar (rel. difference %.6f)\n", loopOk ? " OK " : "FAIL", rel);
+        if (! loopOk) ++failures;
+
+        // quantisation "Now": immediate
+        setP (hg::pid::freeze, 0.0f);
+        setP (hg::pid::freezeQuant, 0.0f);
+        p.processBlock (b, m);
+        const auto w0 = p.engine.getDisplayWrite();
+        setP (hg::pid::freeze, 1.0f);
+        p.processBlock (b, m);
+        const bool nowOk = p.engine.getDisplayWrite() == w0;
+        std::printf ("[%s] freeze quantise 'Now' switches immediately\n", nowOk ? " OK " : "FAIL");
+        if (! nowOk) ++failures;
+
+        p.setPlayHead (nullptr);
+        p.presets.loadFactory (0);
+        p.prepareToPlay (sr, block);
+    }
+
     // 4d) modulation matrix
     {
         p.presets.loadFactory (0);
@@ -493,6 +589,28 @@ int main (int argc, char** argv)
             if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
         }
         hed->showTab (0);
+
+        // beat grid + freeze quantise selector with a running (simulated) host
+        {
+            TestPlayHead ph2;
+            p.setPlayHead (&ph2);
+            p.apvts.getParameter (hg::pid::sync)->setValueNotifyingHost (1.0f);
+            p.apvts.getParameter (hg::pid::freezeQuant)->setValueNotifyingHost (1.0f);
+            p.apvts.getParameter (hg::pid::window)->setValueNotifyingHost (hg::map::divNorm<5> (3));   // 2 bars
+            AudioBuffer<float> gb (input);
+            MidiBuffer gm;
+            for (int pos = 0; pos + block <= gb.getNumSamples(); pos += block)
+            {
+                AudioBuffer<float> view (gb.getArrayOfWritePointers(), 2, pos, block);
+                p.processBlock (view, gm);
+                ph2.ppq += block / (sr * 60.0 / ph2.bpm);
+            }
+            MessageManager::getInstance()->runDispatchLoopUntil (200);
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            auto f = outDir.getChildFile ("editor-grid.png"); f.deleteFile();
+            if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+            p.setPlayHead (nullptr);
+        }
 
         if (argc > 2 && String (argv[2]) == "--browser")
         {

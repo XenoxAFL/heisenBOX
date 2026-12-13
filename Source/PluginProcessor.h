@@ -81,6 +81,14 @@ public:
     void seqFromState();                            // message thread
     bool isMidiActive() const { return midiActive.load(); }
 
+    //== tempo-aware freeze + beat grid (issue #3) ===========================
+    bool isFreezeArmed() const { return freezeArmed.load(); }
+    struct GridInfo { bool visible; double ppqAtWrite, bpm, barStart; int beatsPerBar; };
+    GridInfo getGridInfo() const
+    {
+        return { gridVisible.load(), gridPpq.load(), gridBpm.load(), gridBarStart.load(), gridBeatsPerBar.load() };
+    }
+
 private:
     juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
@@ -129,6 +137,16 @@ private:
     static juce::Identifier diceKey (int scope)    { return scope == DiceMatrix ? "diceMtx" : "diceSeq"; }
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
 
+    // tempo-aware freeze
+    bool freezeActive = false;
+    juce::int64 lastFreezeIndex = std::numeric_limits<juce::int64>::min();
+    std::atomic<bool> freezeArmed { false };
+    double ppqAtWrite = 0.0;
+    std::atomic<bool> gridVisible { false };
+    std::atomic<double> gridPpq { 0.0 }, gridBpm { 120.0 }, gridBarStart { 0.0 };
+    std::atomic<int> gridBeatsPerBar { 4 };
+    double windowSamplesFor (bool sync, double samplesPerBeat) const;
+
     // MIDI
     std::array<bool, 128> notesHeld {};
     int heldCount = 0, midiPitch = 0;
@@ -152,6 +170,7 @@ private:
         std::atomic<float>* shape{}; std::atomic<float>* scale{}; std::atomic<float>* feedback{};
         std::atomic<float>* diffusion{}; std::atomic<float>* transient{};
         std::atomic<float>* seqOn{}; std::atomic<float>* seqRate{}; std::atomic<float>* seqSteps{}; std::atomic<float>* midiMode{};
+        std::atomic<float>* freezeQuant{};
     } raw;
 
     // simple modulators

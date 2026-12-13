@@ -52,6 +52,7 @@ namespace hg::pid
     inline constexpr const char* seqRate     = "seqRate";
     inline constexpr const char* seqSteps    = "seqSteps";
     inline constexpr const char* midiMode    = "midiMode";
+    inline constexpr const char* freezeQuant = "freezeQuant";
 
     inline constexpr int numModSlots = 8;
     inline juce::String modSrc (int i) { return "mod" + juce::String (i + 1) + "Src"; }
@@ -87,6 +88,11 @@ namespace hg::map
     inline float divNorm (int index)                  { return (float) index / (float) (N - 1); }
 
     inline int lengthDivIndex (float norm)            { return divIndex<15> (norm); }
+
+    // Buffer (loop window) in tempo-sync mode
+    inline const std::array<Division, 5> windowDivs {{
+        { "1/4", 1.0 }, { "1/2", 2.0 }, { "1 Bar", 4.0 }, { "2 Bars", 8.0 }, { "4 Bars", 16.0 } }};
+    inline int windowDivIndex (float norm)            { return divIndex<5> (norm); }
     inline int rateDivIndex (float norm)              { return divIndex<14> (norm); }
 
     // Rate knob (0..1) -> Hz, free mode: 0.05 .. 20 Hz, exponential

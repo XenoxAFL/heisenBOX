@@ -63,6 +63,7 @@ private:
     hg::ui::IconButton undoBtn { hg::ui::IconButton::Icon::Undo }, redoBtn { hg::ui::IconButton::Icon::Redo },
                        diceBtn { hg::ui::IconButton::Icon::Dice };
     hg::ui::PillButton diceMtx { "MTX" }, diceSeq { "SEQ" };
+    std::unique_ptr<hg::ui::Segmented> freezeQuant;
 
     // bottom tabs: Modulation | Matrix | Sequencer
     hg::ui::Segmented tabs;

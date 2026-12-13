@@ -16,16 +16,16 @@ An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a sim
 | **Direction** | Fwd / Rev / Bounce / Rnd | Playback direction of the grains. Bounce alternates with every grain |
 | **Shape** | Smooth / Perc / Swell / Square | Grain envelope |
 | **Filter** | Off / LP / BP / HP | Resonant filter on the wet signal |
-| **Freeze** | Switch | Stops recording; the frozen buffer keeps being granulated |
+| **Freeze** | Switch, *Freeze at* Now / Beat / Bar | Stops recording; the frozen buffer keeps being granulated. With the host playing, *Freeze at* Beat/Bar engages and releases exactly on the next beat or bar line and loops the last buffer window from the grid (shown as ARMED until then) |
 | **Grain** | Length, Repeats, Offset | Grain length, repetitions per grain, shift of the loop point afterwards (in % of the grain spacing) |
-| **Playback** | X-Fade, Buffer, Transient | Click-free cross-fade, length of the loop window, restart of the grains on every hit in the input |
+| **Playback** | X-Fade, Buffer, Transient | Click-free cross-fade, length of the loop window (in Sync mode as note values: 1/4, 1/2, 1, 2 or 4 bars), restart of the grains on every hit in the input |
 | **Pitch & Chaos** | Pitch, Random, Shuffle, Scale | Pitch ±24 semitones, random length/pitch, random buffer positions. *Scale* snaps all pitches to chromatic, major, minor, pentatonic, fifths or octaves |
 | **Cloud** | Density, Spray, Width | Up to 16 overlapping grain streams, random start offset, stereo spread |
 | **Space** | Feedback, Diffusion | Feedback into the buffer, allpass diffusion for washy textures |
 | **Output** | Mix, Output | Dry/wet and output level |
 
 ### Modern additions
-- **Interactive buffer view:** grains are drawn as particles (buffer position, stereo position, envelope). Click or drag in the waveform to set the play position (scrubbing). The dot next to "BUFFER" flashes on detected transients.
+- **Interactive buffer view:** grains are drawn as particles (buffer position, stereo position, envelope). In Sync mode with the host playing, beat and bar lines are shown. Click or drag in the waveform to set the play position (scrubbing). The dot next to "BUFFER" flashes on detected transients.
 - **Morph A ↔ B:** "→ B" stores the current sound as B. The morph slider blends continuously from A (the current controls) to B and can be automated. "A ⇄ B" swaps both sounds for comparison.
 - **Dice:** creates a random, musically useful sound. Right-click a knob to lock it against the dice (lock icon). The **MTX** and **SEQ** toggles next to the dice decide whether it also rolls the modulation matrix (sources, targets, amounts, LFO rates/shapes – locked knobs are never targeted) and the step sequencer (new pattern, rate and length). A roll is always a single undo step.
 - **Undo/redo:** arrows in the buffer view, or Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z

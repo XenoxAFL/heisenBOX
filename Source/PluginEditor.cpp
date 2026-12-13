@@ -90,6 +90,11 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     for (auto* c : std::initializer_list<juce::Component*> { &undoBtn, &redoBtn, &diceBtn, &diceMtx, &diceSeq })
         root.addAndMakeVisible (c);
 
+    // freeze quantisation (#3)
+    freezeQuant = std::make_unique<hg::ui::Segmented> (*proc.apvts.getParameter (pid::freezeQuant),
+                                                       juce::StringArray { "Now", "Beat", "Bar" });
+    root.addAndMakeVisible (*freezeQuant);
+
     // dice locks on every knob
     for (auto* k : { &length, &repeats, &offset, &pitch, &xfade, &window, &lenModDepth, &lenModRate,
                      &pitchModDepth, &pitchModRate, &shuffle, &randomize, &gateDepth, &gateRate, &cutoff,
@@ -227,6 +232,7 @@ void HeisenBoxEditor::layoutRoot()
     redoBtn.setBounds (890, 254, 36, 36);
     diceBtn.setBounds (946, 254, 36, 36);
     diceMtx.setBounds (988, 257, 54, 30);
+    if (freezeQuant != nullptr) freezeQuant->setBounds (270, 254, 240, 36);
     diceSeq.setBounds (1046, 257, 54, 30);
 
     // main panels
