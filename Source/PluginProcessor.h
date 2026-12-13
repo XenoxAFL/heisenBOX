@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "GrainEngine.h"
+#include "FxChain.h"
 #include "Params.h"
 #include "Presets.h"
 
@@ -24,7 +25,7 @@ public:
     bool acceptsMidi() const override  { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.5; }
+    double getTailLengthSeconds() const override { return 8.0; }
 
     // Host program list = factory presets
     int getNumPrograms() override;
@@ -63,7 +64,7 @@ public:
     //== dice + locks ========================================================
     /** Randomises the sound; matrix and sequencer only when included (see setDiceInclude). One undo step. */
     void randomise();
-    enum DiceScope { DiceMatrix = 0, DiceSeq };
+    enum DiceScope { DiceMatrix = 0, DiceSeq, DiceFx };
     bool getDiceInclude (int scope) const          { return (bool) apvts.state.getProperty (diceKey (scope), false); }
     void setDiceInclude (int scope, bool include)  { apvts.state.setProperty (diceKey (scope), include, nullptr); }
     bool isLocked (const juce::String& id) const { return locks.contains (id); }
@@ -93,6 +94,15 @@ public:
     bool  stepHasLocks (int step) const;
     int   getLockEditStep() const        { return lockEditStep.load(); }   // UI state: step being edited, -1 = none
     void  setLockEditStep (int step)     { lockEditStep.store (step); }
+
+    //== FX section (issue #7): 5 effects x 16 steps, 0 = off, 1 = half, 2 = full
+    int  getFx (int fx, int step) const  { return fxGrid[(size_t) fx][(size_t) step].load(); }
+    void setFx (int fx, int step, int value);              // message thread
+    void setFxHold (int fx, bool held)                     { if (held) fxHold.fetch_or (1 << fx); else fxHold.fetch_and (~(1 << fx)); }
+    bool isFxHeld (int fx) const                           { return (fxHold.load() >> fx) & 1; }
+    int  getFxCurrentStep() const                          { return fxCurrent.load(); }
+    float getFxAmount (int fx) const                       { return fxDisplay[(size_t) fx].load(); }
+    void fxFromState();                                    // message thread
 
     //== tempo-aware freeze + beat grid (issue #3) ===========================
     bool isFreezeArmed() const { return freezeArmed.load(); }
@@ -143,6 +153,15 @@ private:
     std::atomic<int> seqCurrent { -1 };
     std::array<std::array<std::atomic<float>, hg::plock::NumSlots>, kSteps> plocks;
     std::atomic<int> lockEditStep { -1 };
+
+    // FX section
+    hg::FxChain fxChain;
+    std::array<std::array<std::atomic<int>, kSteps>, hg::NumFx> fxGrid;
+    std::atomic<int> fxHold { 0 }, fxCurrent { -1 };
+    std::array<std::atomic<float>, hg::NumFx> fxDisplay {};
+    std::array<std::array<std::atomic<float>*, 3>, hg::NumFx> fxRaw {};
+    juce::int64 lastClockIndex = std::numeric_limits<juce::int64>::min();
+    void fxToState (juce::UndoManager* um = nullptr);
     float fbNow = 0.0f, diffNow = 0.0f, resoNow = 0.2f;       // smoothed (lockable) values
     juce::int64 lastSeqIndex = std::numeric_limits<juce::int64>::min();
     double seqFreePos = 0.0;
@@ -150,7 +169,7 @@ private:
     int  activeStep = -1;
     float seqWet = 1.0f;
     void seqToState (juce::UndoManager* um = nullptr);
-    static juce::Identifier diceKey (int scope)    { return scope == DiceMatrix ? "diceMtx" : "diceSeq"; }
+    static juce::Identifier diceKey (int scope)    { return scope == DiceMatrix ? "diceMtx" : scope == DiceSeq ? "diceSeq" : "diceFx"; }
     void valueTreePropertyChanged (juce::ValueTree&, const juce::Identifier&) override;
 
     // tempo-aware freeze

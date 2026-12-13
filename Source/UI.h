@@ -274,6 +274,41 @@ private:
 };
 
 //==============================================================================
+/** FX grid (issue #7): one row per effect x 16 steps; click cycles off -> half -> full. */
+class FxGrid : public juce::Component, private juce::Timer
+{
+public:
+    explicit FxGrid (HeisenBoxProcessor&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    std::function<void (int fx)> onSelectFx;
+    int selectedFx = 0;
+
+private:
+    void timerCallback() override { repaint(); }
+    juce::Rectangle<float> cell (int fx, int step) const;
+    int rowAt (float y) const;
+    HeisenBoxProcessor& proc;
+    int paintValue = -1, dragRow = -1;
+};
+
+/** Momentary pad: the effect is on (full strength) while the pad is held. */
+class HoldPad : public juce::Component, public juce::SettableTooltipClient, private juce::Timer
+{
+public:
+    HoldPad (HeisenBoxProcessor&, int fx);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    void timerCallback() override { repaint(); }
+    HeisenBoxProcessor& proc;
+    int fx;
+};
+
+//==============================================================================
 /** Credits overlay, opened by clicking the Particular Sound logo. */
 class CreditsOverlay : public juce::Component
 {
