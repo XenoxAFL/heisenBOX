@@ -85,6 +85,10 @@ private:
     hg::ui::Toggle seqOn;
     hg::ui::Segmented seqRate, seqSteps, midiMode;
     hg::ui::StepGrid stepGrid;
+    hg::ui::PillButton pLockBtn { "P-LOCK" };
+    bool pLockMode = false, lastPLockMode = false;
+    int lastLockStep = -1;
+    juce::Array<hg::ui::Knob*> lockKnobs;
 
     juce::Array<hg::ui::Knob*> allKnobs;
 

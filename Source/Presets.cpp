@@ -207,7 +207,10 @@ void PresetManager::loadFactory (int index)
         if (auto* p = apvts.getParameter (id))
             p->setValueNotifyingHost (p->convertTo0to1 (value));
     if (fp.seq != nullptr)
+    {
         apvts.state.setProperty ("seq", fp.seq, nullptr);
+        apvts.state.setProperty ("plocks", juce::String(), nullptr);
+    }
     if (onStateLoaded) onStateLoaded();
 
     setCurrent (fp.name, fp.category, false, index);
@@ -243,7 +246,10 @@ void PresetManager::applyPresetXml (const juce::XmlElement& presetXml)
         }
     }
     if (tree.hasProperty ("seq"))
+    {
         apvts.state.setProperty ("seq", tree["seq"], nullptr);
+        apvts.state.setProperty ("plocks", tree.getProperty ("plocks", juce::String()), nullptr);   // locks belong to the pattern
+    }
     if (onStateLoaded) onStateLoaded();
 }
 

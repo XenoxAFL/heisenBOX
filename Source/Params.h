@@ -142,3 +142,15 @@ namespace hg::mod
     inline const std::array<map::Division, 4> seqRates {{ { "1/32", 0.125 }, { "1/16", 0.25 }, { "1/8", 0.5 }, { "1/4", 1.0 } }};
 }
 
+namespace hg::plock
+{
+    // parameters that can be locked per sequencer step (issue #2)
+    inline const std::array<const char*, 9> ids {{ pid::density, pid::spray, pid::width, pid::pitch, pid::cutoff,
+                                                   pid::resonance, pid::feedback, pid::diffusion, pid::mix }};
+    enum Slot { Density = 0, Spray, Width, Pitch, Cutoff, Resonance, Feedback, Diffusion, Mix, NumSlots };
+    inline int slotOf (const juce::String& id)
+    {
+        for (size_t i = 0; i < ids.size(); ++i) if (id == ids[i]) return (int) i;
+        return -1;
+    }
+}

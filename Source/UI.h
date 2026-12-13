@@ -73,6 +73,12 @@ public:
     std::function<void (int source)> onModDrop;
     void refreshMod();
 
+    // parameter lock editing (issue #2): while a sequencer step is selected for locking,
+    // the knob edits that step's lock instead of the parameter
+    void setLockSlot (HeisenBoxProcessor* proc, int slot) { lockProc = proc; lockSlot = slot; }
+    void refreshLock();
+    bool isEditingLock() const { return lockStep >= 0; }
+
     bool isInterestedInDragSource (const SourceDetails& d) override;
     void itemDragEnter (const SourceDetails&) override { dragHover = true; repaint(); }
     void itemDragExit (const SourceDetails&) override  { dragHover = false; repaint(); }
@@ -82,10 +88,14 @@ private:
     void mouseDown (const juce::MouseEvent&) override;
     float shownMod = 0.0f;
     bool dragHover = false;
+    juce::AudioProcessorValueTreeState& state;
+    juce::String paramId;
     juce::RangedAudioParameter& param;
     juce::String labelText;
     juce::Slider slider;
-    juce::AudioProcessorValueTreeState::SliderAttachment attachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    HeisenBoxProcessor* lockProc = nullptr;
+    int lockSlot = -1, lockStep = -1;
 };
 
 /** Segmented pill selector bound to a choice or bool parameter. */
@@ -249,6 +259,7 @@ class StepGrid : public juce::Component, private juce::Timer
 {
 public:
     explicit StepGrid (HeisenBoxProcessor&);
+    std::function<bool()> isLockMode;   // P-LOCK active: clicking a TRIG step selects it for locking
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;

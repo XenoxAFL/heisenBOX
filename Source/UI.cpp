@@ -189,8 +189,9 @@ void LookAndFeel::drawAlertBox (juce::Graphics& g, juce::AlertWindow& aw, const 
 
 //==============================================================================
 Knob::Knob (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& label, bool bipolar)
-    : param (*s.getParameter (id)), labelText (label.toUpperCase()), attachment (s, id, slider)
+    : state (s), paramId (id), param (*s.getParameter (id)), labelText (label.toUpperCase())
 {
+    attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, id, slider);
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
@@ -229,7 +230,13 @@ void Knob::paintOverChildren (juce::Graphics& g)
     const float size = juce::jmin (sb.getWidth(), sb.getHeight());
     const float start = juce::MathConstants<float>::pi * 1.25f, end = juce::MathConstants<float>::pi * 2.75f;
 
-    if (std::abs (shownMod) > 0.002f)
+    if (lockStep >= 0)
+    {
+        // P-lock edit: orange ring marks the knobs that edit the selected step
+        g.setColour (col::accent.withAlpha (0.55f));
+        g.drawEllipse (sb.expanded (5.0f), 1.5f);
+    }
+    else if (std::abs (shownMod) > 0.002f)
     {
         const float base = param.getValue();
         const float to   = juce::jlimit (0.0f, 1.0f, base + shownMod);
@@ -261,17 +268,58 @@ void Knob::itemDropped (const SourceDetails& d)
     repaint();
 }
 
+void Knob::refreshLock()
+{
+    if (lockProc == nullptr || lockSlot < 0) return;
+    const int st = lockProc->getLockEditStep();
+    if (st == lockStep) return;
+    lockStep = st;
+
+    if (st >= 0)
+    {
+        attachment.reset();                                    // the knob now edits the step's lock
+        const float v = lockProc->getLock (st, lockSlot);
+        slider.setValue (std::isnan (v) ? param.convertFrom0to1 (param.getValue()) : v, juce::dontSendNotification);
+        slider.onValueChange = [this]
+        {
+            if (lockStep >= 0) lockProc->setLock (lockStep, lockSlot, (float) slider.getValue());
+            repaint();
+        };
+    }
+    else
+    {
+        slider.onValueChange = [this] { repaint(); };
+        attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (state, paramId, slider);
+    }
+    repaint();
+}
+
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
-    if (! e.mods.isPopupMenu() || ! toggleLock) return;
+    if (! e.mods.isPopupMenu()) return;
     juce::PopupMenu m;
-    const bool locked = isLocked && isLocked();
-    m.addItem (1, locked ? "Unlock (Dice changes it)" : "Lock (Dice keeps it)");
-    m.addItem (2, "Reset to default");
+    if (lockStep >= 0)
+    {
+        const bool has = ! std::isnan (lockProc->getLock (lockStep, lockSlot));
+        m.addItem (3, "Clear P-lock on step " + juce::String (lockStep + 1), has);
+        m.addSeparator();
+    }
+    if (toggleLock)
+    {
+        const bool locked = isLocked && isLocked();
+        m.addItem (1, locked ? "Unlock (Dice changes it)" : "Lock (Dice keeps it)");
+    }
+    if (lockStep < 0) m.addItem (2, "Reset to default");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
     {
-        if (r == 1) { toggleLock(); repaint(); }
+        if (r == 1 && toggleLock) { toggleLock(); repaint(); }
         if (r == 2) param.setValueNotifyingHost (param.getDefaultValue());
+        if (r == 3 && lockStep >= 0)
+        {
+            lockProc->clearLock (lockStep, lockSlot);
+            slider.setValue (param.convertFrom0to1 (param.getValue()), juce::dontSendNotification);
+            repaint();
+        }
     });
 }
 
@@ -289,8 +337,20 @@ void Knob::paint (juce::Graphics& g)
                                juce::MathConstants<float>::halfPi, true);
         g.strokePath (shackle, juce::PathStrokeType (1.6f));
     }
-    g.setColour (col::label);
+    const bool editing = lockStep >= 0;
+    g.setColour (editing ? col::accent : col::label);
     drawSpaced (g, labelText, r.removeFromTop (20.0f), juce::Justification::centred, font (Weight::SemiBold, 13.0f, 0.16f));
+
+    if (editing)
+    {
+        // locked value in orange, otherwise the knob value dimmed (turning creates the lock)
+        const float v = lockProc->getLock (lockStep, lockSlot);
+        const bool has = ! std::isnan (v);
+        g.setColour (has ? col::accent : col::dim);
+        drawSpaced (g, has ? param.getText (param.convertTo0to1 (v), 32) : param.getCurrentValueAsText(),
+                    r.removeFromBottom (24.0f), juce::Justification::centred, font (Weight::Bold, 16.0f, 0.02f));
+        return;
+    }
     g.setColour (col::text);
     drawSpaced (g, param.getCurrentValueAsText(), r.removeFromBottom (24.0f), juce::Justification::centred, font (Weight::Bold, 16.0f, 0.02f));
 }
@@ -1053,7 +1113,7 @@ StepGrid::StepGrid (HeisenBoxProcessor& p) : proc (p) { startTimerHz (25); }
 
 void StepGrid::timerCallback()
 {
-    const int st = proc.getCurrentStep();
+    const int st = proc.getCurrentStep() * 100 + proc.getLockEditStep();
     if (st != lastStep) { lastStep = st; repaint(); }
 }
 
@@ -1148,6 +1208,18 @@ void StepGrid::paint (juce::Graphics& g)
                 default: break;
             }
 
+            if (lane == 0 && proc.stepHasLocks (st))
+            {
+                g.setColour (juce::Colours::white.withMultipliedAlpha (alpha));
+                g.fillEllipse (c.getRight() - 9.0f, c.getY() + 4.0f, 5.0f, 5.0f);
+            }
+            if (lane == 0 && st == proc.getLockEditStep())
+            {
+                auto col_ = cell (0, st).getUnion (cell (3, st)).expanded (2.0f, 3.0f);
+                g.setColour (col::accent);
+                g.drawRoundedRectangle (col_, 6.0f, 2.0f);
+            }
+
             if (isCurrent && lane == 0)
             {
                 g.setColour (col::text);
@@ -1183,11 +1255,45 @@ void StepGrid::edit (juce::Point<float> p, bool isDown)
         case HeisenBoxProcessor::Pitch: value = juce::jlimit (-12, 12, juce::roundToInt ((0.5f - yRel) * 26.0f)); break;
         default: break;
     }
-    if (proc.getStep (st, lane) != value) { proc.setStep (st, lane, value); repaint(); }
+    if (proc.getStep (st, lane) != value)
+    {
+        proc.setStep (st, lane, value);
+        if (lane == HeisenBoxProcessor::Trig && value == 0 && proc.getLockEditStep() == st)
+            proc.setLockEditStep (-1);                                    // no locks on steps without TRIG
+        repaint();
+    }
 }
 
-void StepGrid::mouseDown (const juce::MouseEvent& e) { edit (e.position, true); }
-void StepGrid::mouseDrag (const juce::MouseEvent& e) { edit (e.position, false); }
+void StepGrid::mouseDown (const juce::MouseEvent& e)
+{
+    auto trigLane = laneArea (0);
+    const int st = juce::jlimit (0, HeisenBoxProcessor::kSteps - 1,
+                                 (int) ((e.position.x - trigLane.getX()) / (trigLane.getWidth() / (float) HeisenBoxProcessor::kSteps)));
+    const bool onTrig = e.position.x >= kLabelW && trigLane.expanded (0.0f, kGap * 0.5f).contains (e.position.withX (kLabelW + 1.0f));
+
+    if (e.mods.isPopupMenu() && onTrig)
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Clear P-locks on step " + juce::String (st + 1), proc.stepHasLocks (st));
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, st] (int r)
+        {
+            if (r == 1) { proc.clearStepLocks (st); repaint(); }
+        });
+        return;
+    }
+
+    // P-LOCK mode: clicking a step with TRIG on selects (or deselects) it for locking
+    if (onTrig && isLockMode && isLockMode())
+    {
+        dragLane = -1;
+        if (proc.getStep (st, HeisenBoxProcessor::Trig) == 0) return;   // locks only on TRIG steps
+        proc.setLockEditStep (proc.getLockEditStep() == st ? -1 : st);
+        repaint();
+        return;
+    }
+    edit (e.position, true);
+}
+void StepGrid::mouseDrag (const juce::MouseEvent& e) { if (dragLane >= 0) edit (e.position, false); }
 
 //==============================================================================
 CreditsOverlay::CreditsOverlay (juce::Image img) : logo (std::move (img))
