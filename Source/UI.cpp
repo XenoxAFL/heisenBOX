@@ -1148,4 +1148,106 @@ void StepGrid::edit (juce::Point<float> p, bool isDown)
 void StepGrid::mouseDown (const juce::MouseEvent& e) { edit (e.position, true); }
 void StepGrid::mouseDrag (const juce::MouseEvent& e) { edit (e.position, false); }
 
+//==============================================================================
+CreditsOverlay::CreditsOverlay (juce::Image img) : logo (std::move (img))
+{
+    for (auto* l : { &website, &github })
+    {
+        l->setFont (font (Weight::SemiBold, 17.0f, 0.03f), false, juce::Justification::centred);
+        l->setColour (juce::HyperlinkButton::textColourId, col::accent);
+        addAndMakeVisible (l);
+    }
+    close.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible (close);
+    setWantsKeyboardFocus (true);
+}
+
+juce::Rectangle<int> CreditsOverlay::panelArea() const
+{
+    return getLocalBounds().withSizeKeepingCentre (820, 680);
+}
+
+void CreditsOverlay::resized()
+{
+    auto p = panelArea().reduced (50, 40);
+    logoArea = p.removeFromTop (110).toFloat();
+    close.setBounds (p.removeFromBottom (56).withSizeKeepingCentre (200, 56));
+    p.removeFromBottom (16);
+    textArea = p.toFloat();
+
+    // link positions are fixed relative to the text layout drawn in paint()
+    const int y0 = p.getY();
+    website.setBounds (p.getCentreX() - 160, y0 + 164, 320, 26);
+    github.setBounds  (p.getCentreX() - 200, y0 + 322, 400, 26);
+}
+
+void CreditsOverlay::paint (juce::Graphics& g)
+{
+    g.fillAll (juce::Colours::black.withAlpha (0.72f));
+    auto panel = panelArea().toFloat();
+    g.setColour (juce::Colour (0xff121212));
+    g.fillRoundedRectangle (panel, 22.0f);
+    g.setColour (col::border);
+    g.drawRoundedRectangle (panel.reduced (0.5f), 22.0f, 1.5f);
+
+    if (logo.isValid())
+    {
+        const float h = 84.0f, w = h * (float) logo.getWidth() / (float) logo.getHeight();
+        g.drawImage (logo, juce::Rectangle<float> (w, h).withCentre (logoArea.getCentre()), juce::RectanglePlacement::stretchToFit);
+    }
+
+    auto t = textArea;
+    auto line = [&] (const juce::String& text, const juce::Font& f, juce::Colour c, float h)
+    {
+        g.setColour (c);
+        drawSpaced (g, text, t.removeFromTop (h), juce::Justification::centred, f);
+    };
+
+    // heisen + BOX title, as in the main window
+    {
+        auto f = font (Weight::Bold, 34.0f, 0.04f);
+        const juce::String a ("heisen"), b ("BOX");
+        const float wa = stringWidth (f, a), wb = stringWidth (f, b);
+        auto r = t.removeFromTop (44.0f);
+        const float x = r.getCentreX() - (wa + wb) * 0.5f;
+        g.setFont (f);
+        g.setColour (col::text);
+        g.drawText (a, juce::Rectangle<float> (x, r.getY(), wa + 4.0f, r.getHeight()), juce::Justification::centredLeft, false);
+        g.setColour (col::accent);
+        g.drawText (b, juce::Rectangle<float> (x + wa, r.getY(), wb + 4.0f, r.getHeight()), juce::Justification::centredLeft, false);
+    }
+    line ("VERSION " + juce::String (JucePlugin_VersionString), font (Weight::SemiBold, 12.0f, 0.3f), col::label, 22.0f);
+    t.removeFromTop (24.0f);
+
+    line ("This plugin is a homage to the original Heizenbox plugin from 2005 by SXP.", font (Weight::Medium, 17.0f), col::text, 30.0f);
+    t.removeFromTop (12.0f);
+    line ("Idea, GUI and concept by Frank \"Xenox\" Neumann", font (Weight::Bold, 17.0f), col::text, 30.0f);
+    t.removeFromTop (30.0f);                                    // website link
+    t.removeFromTop (10.0f);
+    line ("Built together with Claude (Anthropic).", font (Weight::Medium, 17.0f), col::text, 30.0f);
+
+    t.removeFromTop (22.0f);
+    g.setColour (col::border);
+    g.drawHorizontalLine ((int) t.getY(), t.getX() + 80.0f, t.getRight() - 80.0f);
+    t.removeFromTop (18.0f);
+
+    line ("OPEN SOURCE", font (Weight::SemiBold, 12.0f, 0.3f), col::label, 22.0f);
+    line ("Licensed under the GNU AGPL-3.0", font (Weight::Medium, 15.0f), col::label.brighter (0.3f), 26.0f);
+    t.removeFromTop (30.0f);                                    // github link
+    line (juce::String::fromUTF8 ("JUCE (AGPLv3)  \xc2\xb7  clap-juce-extensions (MIT)  \xc2\xb7  Montserrat font (SIL OFL)"),
+          font (Weight::Medium, 13.0f, 0.02f), col::dim, 24.0f);
+    line ("VST is a trademark of Steinberg Media Technologies GmbH.", font (Weight::Medium, 12.0f, 0.02f), col::dim, 20.0f);
+}
+
+void CreditsOverlay::mouseDown (const juce::MouseEvent& e)
+{
+    if (! panelArea().contains (e.getPosition()) && onClose) onClose();
+}
+
+bool CreditsOverlay::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::escapeKey) { if (onClose) onClose(); return true; }
+    return false;
+}
+
 } // namespace hg::ui

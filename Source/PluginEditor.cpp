@@ -137,6 +137,14 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
         };
     }
 
+    // logo -> credits (#5)
+    logoClick.setTooltip ("About heisenBOX");
+    logoClick.onClick = [this] { showCredits (true); };
+    root.addAndMakeVisible (logoClick);
+    credits = std::make_unique<hg::ui::CreditsOverlay> (logo);
+    credits->onClose = [this] { showCredits (false); };
+    root.addChildComponent (*credits);
+
     root.addChildComponent (browser);
     browser.onClose = [this] { browser.setVisible (false); };
 
@@ -169,6 +177,17 @@ void HeisenBoxEditor::timerCallback()
     diceMtx.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceMatrix), juce::dontSendNotification);
     diceSeq.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceSeq), juce::dontSendNotification);
     morph.setEnabled (proc.hasMorphTarget());
+}
+
+void HeisenBoxEditor::showCredits (bool show)
+{
+    if (credits == nullptr) return;
+    credits->setVisible (show);
+    if (show)
+    {
+        credits->toFront (true);
+        credits->grabKeyboardFocus();
+    }
 }
 
 void HeisenBoxEditor::showTab (int t)
@@ -210,7 +229,7 @@ void HeisenBoxEditor::layoutRoot()
     { captions.add ({ t, { x, y, w, 18.0f }, j }); };
 
     // header
-    presetBar.setBounds (366, 34, 580, 58);
+    presetBar.setBounds (366, 34, 548, 58);
 
     // top bar
     topBar = { 20.0f, 122.0f, (float) kW - 40.0f, 112.0f };
@@ -325,6 +344,12 @@ void HeisenBoxEditor::layoutRoot()
     stepGrid.setBounds (376, y0 - 4, kW - 44 - 376, 180);
 
     browser.setBounds (0, 0, kW, kH);
+    if (logo.isValid())
+    {
+        const float h = 66.0f, w = h * (float) logo.getWidth() / (float) logo.getHeight();
+        logoClick.setBounds (juce::Rectangle<float> ((float) kW - 40.0f - w, 30.0f, w, h).toNearestInt());
+    }
+    if (credits != nullptr) credits->setBounds (0, 0, kW, kH);
 }
 
 void HeisenBoxEditor::paintRoot (juce::Graphics& g)
@@ -353,7 +378,14 @@ void HeisenBoxEditor::paintRoot (juce::Graphics& g)
     {
         const float h = 66.0f;
         const float w = h * (float) logo.getWidth() / (float) logo.getHeight();
-        g.drawImage (logo, juce::Rectangle<float> ((float) kW - 40.0f - w, 30.0f, w, h), juce::RectanglePlacement::stretchToFit);
+        const auto logoRect = juce::Rectangle<float> ((float) kW - 40.0f - w, 30.0f, w, h);
+        g.drawImage (logo, logoRect, juce::RectanglePlacement::stretchToFit);
+
+        // version next to the logo (#6): smaller and darker than the labels
+        g.setColour (col::dim);
+        drawSpaced (g, "v" + juce::String (JucePlugin_VersionString),
+                    { logoRect.getX() - 112.0f, logoRect.getBottom() - 16.0f, 100.0f, 16.0f },
+                    juce::Justification::bottomRight, font (Weight::SemiBold, 11.0f, 0.12f));
     }
 
     drawPanel (g, topBar);
