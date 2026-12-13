@@ -262,4 +262,34 @@ private:
     int dragLane = -1, paintValue = 0, lastStep = -2;
 };
 
+//==============================================================================
+/** Credits overlay, opened by clicking the Particular Sound logo. */
+class CreditsOverlay : public juce::Component
+{
+public:
+    explicit CreditsOverlay (juce::Image logo);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    std::function<void()> onClose;
+
+private:
+    juce::Rectangle<int> panelArea() const;
+    juce::Image logo;
+    juce::HyperlinkButton website { "www.particular-sound.de", juce::URL ("https://www.particular-sound.de") },
+                          github  { "github.com/XenoxAFL/heisenBOX", juce::URL ("https://github.com/XenoxAFL/heisenBOX") };
+    juce::TextButton close { "Close" };
+    juce::Rectangle<float> logoArea, textArea;
+};
+
+/** Invisible click area on top of the logo. */
+class ClickArea : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    ClickArea() { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
+    void mouseUp (const juce::MouseEvent& e) override { if (e.mouseWasClicked() && onClick) onClick(); }
+    std::function<void()> onClick;
+};
+
 } // namespace hg::ui
