@@ -65,6 +65,8 @@ HeisenBoxProcessor::HeisenBoxProcessor()
         for (int st = 0; st < kSteps; ++st)
             seq[(size_t) lane][(size_t) st].store (0);
     for (int st : defaultTrig) seq[Trig][(size_t) st].store (1);
+    for (auto& step : plocks)
+        for (auto& v : step) v.store (std::numeric_limits<float>::quiet_NaN());
     seqToState();
     presets.onStateLoaded = [this] { seqFromState(); };
     apvts.state.addListener (this);
@@ -230,17 +232,73 @@ void HeisenBoxProcessor::seqToState (juce::UndoManager* um)
         steps.add (juce::String (seq[Trig][(size_t) st].load()) + "," + juce::String (seq[Reps][(size_t) st].load()) + ","
                    + juce::String (seq[Pitch][(size_t) st].load()) + "," + juce::String (seq[Rev][(size_t) st].load()));
     apvts.state.setProperty ("seq", steps.joinIntoString (";"), um);
+
+    juce::StringArray locksOut;
+    for (int st = 0; st < kSteps; ++st)
+        for (int sl = 0; sl < plock::NumSlots; ++sl)
+        {
+            const float v = plocks[(size_t) st][(size_t) sl].load();
+            if (! std::isnan (v)) locksOut.add (juce::String (st) + "." + plock::ids[(size_t) sl] + "=" + juce::String (v));
+        }
+    apvts.state.setProperty ("plocks", locksOut.joinIntoString (";"), um);
+}
+
+float HeisenBoxProcessor::getLock (int step, int slot) const
+{
+    if (! juce::isPositiveAndBelow (step, kSteps) || ! juce::isPositiveAndBelow (slot, (int) plock::NumSlots))
+        return std::numeric_limits<float>::quiet_NaN();
+    return plocks[(size_t) step][(size_t) slot].load();
+}
+
+void HeisenBoxProcessor::setLock (int step, int slot, float plain)
+{
+    if (! juce::isPositiveAndBelow (step, kSteps) || ! juce::isPositiveAndBelow (slot, (int) plock::NumSlots)) return;
+    plocks[(size_t) step][(size_t) slot].store (plain);
+    seqToState();
+}
+
+void HeisenBoxProcessor::clearLock (int step, int slot)
+{
+    setLock (step, slot, std::numeric_limits<float>::quiet_NaN());
+}
+
+void HeisenBoxProcessor::clearStepLocks (int step)
+{
+    if (! juce::isPositiveAndBelow (step, kSteps)) return;
+    for (auto& v : plocks[(size_t) step]) v.store (std::numeric_limits<float>::quiet_NaN());
+    seqToState();
+}
+
+bool HeisenBoxProcessor::stepHasLocks (int step) const
+{
+    if (! juce::isPositiveAndBelow (step, kSteps)) return false;
+    for (auto& v : plocks[(size_t) step]) if (! std::isnan (v.load())) return true;
+    return false;
 }
 
 void HeisenBoxProcessor::valueTreePropertyChanged (juce::ValueTree& tree, const juce::Identifier& prop)
 {
     // keeps the pattern in sync when the "seq" property changes outside setStep (undo/redo of a dice roll)
-    if (prop == juce::Identifier ("seq") && tree == apvts.state)
+    if ((prop == juce::Identifier ("seq") || prop == juce::Identifier ("plocks")) && tree == apvts.state)
         seqFromState();
 }
 
 void HeisenBoxProcessor::seqFromState()
 {
+    for (auto& step : plocks)
+        for (auto& v : step) v.store (std::numeric_limits<float>::quiet_NaN());
+    {
+        juce::StringArray items;
+        items.addTokens (apvts.state.getProperty ("plocks").toString(), ";", {});
+        for (auto& it : items)
+        {
+            const int st = it.upToFirstOccurrenceOf (".", false, false).getIntValue();
+            const int sl = plock::slotOf (it.fromFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf ("=", false, false));
+            if (juce::isPositiveAndBelow (st, kSteps) && sl >= 0 && it.containsChar ('='))
+                plocks[(size_t) st][(size_t) sl].store (it.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
+        }
+    }
+
     const auto str = apvts.state.getProperty ("seq").toString();
     if (str.isEmpty()) { seqToState(); return; }
     juce::StringArray steps;
@@ -446,6 +504,8 @@ void HeisenBoxProcessor::randomise()
         for (int lane = 0; lane < NumLanes; ++lane)
             for (int st = 0; st < kSteps; ++st)
                 seq[(size_t) lane][(size_t) st].store (pat[(size_t) lane][(size_t) st]);
+        for (auto& step : plocks)                                   // a new pattern starts without locks
+            for (auto& v : step) v.store (std::numeric_limits<float>::quiet_NaN());
     }
 
     // flush the parameter changes into the state now, so that they land in the same undo step
@@ -652,6 +712,7 @@ void HeisenBoxProcessor::prepareToPlay (double sr, int)
     seqWet = 1.0f; midiGate = 1.0f; stepActive = false; activeStep = -1; seqFreePos = 0.0;
     lastSeqIndex = std::numeric_limits<juce::int64>::min();
     notesHeld.fill (false); heldCount = 0; midiPitch = 0; midiFreeze = false;
+    fbNow = raw.feedback->load() * 0.01f; diffNow = raw.diffusion->load() * 0.01f; resoNow = raw.resonance->load() * 0.01f;
     freezeActive = false; lastFreezeIndex = std::numeric_limits<juce::int64>::min(); freezeArmed.store (false);
     lastGridIndex = std::numeric_limits<juce::int64>::min();
     coefCountdown = 0;
@@ -730,8 +791,8 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     gs.shape         = (int) P (raw.shape);
     gs.scale         = (int) P (raw.scale);
 
-    const float feedback  = P (raw.feedback) * 0.01f;
-    const float diffusion = P (raw.diffusion) * 0.01f;
+    const float feedbackBase  = P (raw.feedback) * 0.01f;
+    const float diffusionBase = P (raw.diffusion) * 0.01f;
     const float transient = P (raw.transient) * 0.01f;
     const float onsetRatio = 1.25f + 4.0f * (1.0f - transient);
     const float aFast = 1.0f - std::exp (-1.0f / (0.001f * (float) sampleRate));
@@ -755,14 +816,14 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
     const float gateDepth = P (raw.gateDepth) * 0.01f;
     const int   filterType = (int) P (raw.filterType);
-    const float reso = P (raw.resonance) * 0.01f;
+    const float resoBase = P (raw.resonance) * 0.01f;
+    const float cutoffBase = P (raw.cutoff), mixBase = P (raw.mix) * 0.01f;
+    float fbTarget = feedbackBase, diffTarget = diffusionBase, resoTarget = resoBase;
+    const float paramCoef = 1.0f - std::exp (-1.0f / (0.005f * (float) sampleRate));
     const float lfoDepth = P (raw.lfoDepth) * 0.01f;
     const float gateCoef = 1.0f - std::exp (-1.0f / (0.002f * (float) sampleRate));
 
-    mixSmooth.setTargetValue (P (raw.mix) * 0.01f);
     outSmooth.setTargetValue (juce::Decibels::decibelsToGain (P (raw.output)));
-    cutoffSmooth.setTargetValue (P (raw.cutoff));
-    svfK = 2.0f - 1.96f * reso;   // Q 0.5 .. 50
 
     auto* chL = buffer.getWritePointer (0);
     auto* chR = numCh > 1 ? buffer.getWritePointer (1) : nullptr;
@@ -789,6 +850,26 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         }
         if (midiMode == 2) cur.pitchSemis += (double) midiPitch;
         if (midiMode == 3) cur.freeze = cur.freeze || midiFreeze;
+
+        // parameter locks of the active step replace the knob values (only on steps with TRIG on)
+        float cutoffT = cutoffBase, mixT = mixBase;
+        fbTarget = feedbackBase; diffTarget = diffusionBase; resoTarget = resoBase;
+        if (seqOn && stepActive && activeStep >= 0)
+        {
+            auto lockOr = [&] (int slot, float base) { const float v = plocks[(size_t) activeStep][(size_t) slot].load(); return std::isnan (v) ? base : v; };
+            cur.density = juce::jlimit (1, 16, juce::roundToInt (lockOr (plock::Density, (float) gs.density)));
+            cur.spray   = (double) lockOr (plock::Spray, (float) (gs.spray / (0.001 * sampleRate))) * 0.001 * sampleRate;
+            cur.width   = (double) lockOr (plock::Width, (float) (gs.width * 100.0)) * 0.01;
+            const float pitchLock = plocks[(size_t) activeStep][(size_t) plock::Pitch].load();
+            if (! std::isnan (pitchLock)) cur.pitchSemis += (double) pitchLock - gs.pitchSemis;
+            cutoffT    = lockOr (plock::Cutoff, cutoffBase);
+            resoTarget = lockOr (plock::Resonance, resoBase * 100.0f) * 0.01f;
+            fbTarget   = lockOr (plock::Feedback, feedbackBase * 100.0f) * 0.01f;
+            diffTarget = lockOr (plock::Diffusion, diffusionBase * 100.0f) * 0.01f;
+            mixT       = lockOr (plock::Mix, mixBase * 100.0f) * 0.01f;
+        }
+        cutoffSmooth.setTargetValue (cutoffT);
+        mixSmooth.setTargetValue (mixT);
     };
     rebuild();
 
@@ -907,18 +988,22 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
         // ---- feedback into the recording buffer (soft-clipped, DC-blocked)
         float recL = inL, recR = inR;
-        if (feedback > 0.0f)
+        fbNow   += paramCoef * (fbTarget - fbNow);
+        diffNow += paramCoef * (diffTarget - diffNow);
+        resoNow += paramCoef * (resoTarget - resoNow);
+        if (fbNow > 1.0e-5f)
         {
-            recL += feedback * std::tanh (fbL);
-            recR += feedback * std::tanh (fbR);
+            recL += fbNow * std::tanh (fbL);
+            recR += fbNow * std::tanh (fbR);
         }
 
         float wl, wr;
         engine.process (recL, recR, wl, wr, cur, sine (lenLfo.phase), tri (pitchLfo.phase), gridTick);
 
         // ---- diffusion (allpass smear)
-        if (diffusion > 0.0f)
+        if (diffNow > 1.0e-4f)
         {
+            const float diffusion = diffNow;
             const float gAp = 0.45f + 0.25f * diffusion;
             float* io[2] = { &wl, &wr };
             for (int c = 0; c < 2; ++c)
@@ -942,6 +1027,7 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             if (--coefCountdown <= 0)
             {
                 coefCountdown = 16;
+                svfK = 2.0f - 1.96f * resoNow;   // Q 0.5 .. 50
                 const float fc = cutoffSmooth.getNextValue() * std::exp2 (4.0f * lfoDepth * sine (filterLfo.phase));
                 const float f = juce::jlimit (20.0f, (float) sampleRate * 0.45f, fc);
                 svfG = std::tan (juce::MathConstants<float>::pi * f / (float) sampleRate);

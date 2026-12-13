@@ -85,6 +85,15 @@ public:
     void seqFromState();                            // message thread
     bool isMidiActive() const { return midiActive.load(); }
 
+    //== parameter locks per step (issue #2): NaN = no lock ==================
+    float getLock (int step, int slot) const;
+    void  setLock (int step, int slot, float plainValue);   // message thread
+    void  clearLock (int step, int slot);                   // message thread
+    void  clearStepLocks (int step);                        // message thread
+    bool  stepHasLocks (int step) const;
+    int   getLockEditStep() const        { return lockEditStep.load(); }   // UI state: step being edited, -1 = none
+    void  setLockEditStep (int step)     { lockEditStep.store (step); }
+
     //== tempo-aware freeze + beat grid (issue #3) ===========================
     bool isFreezeArmed() const { return freezeArmed.load(); }
     struct GridInfo { bool visible; double ppqAtWrite, bpm, barStart; int beatsPerBar; };
@@ -132,6 +141,9 @@ private:
     // sequencer
     std::array<std::array<std::atomic<int>, kSteps>, NumLanes> seq {};
     std::atomic<int> seqCurrent { -1 };
+    std::array<std::array<std::atomic<float>, hg::plock::NumSlots>, kSteps> plocks;
+    std::atomic<int> lockEditStep { -1 };
+    float fbNow = 0.0f, diffNow = 0.0f, resoNow = 0.2f;       // smoothed (lockable) values
     juce::int64 lastSeqIndex = std::numeric_limits<juce::int64>::min();
     double seqFreePos = 0.0;
     bool stepActive = false;

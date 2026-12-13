@@ -33,6 +33,7 @@ An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a sim
   - *Modulation:* Length Mod, Pitch Mod, Gate, Filter and Filter LFO
   - *Matrix:* LFO 1, LFO 2 (Sine/Tri/Saw/Square/S&H), envelope follower and random. Drag a source's orange handle onto any knob. 8 slots with bipolar amount; modulated knobs show a white ring.
   - *Sequencer:* 16-step stutter sequencer with Trig, Repeat, Pitch and Reverse lanes, rate 1/32–1/4, 4–16 steps. Inactive steps pass the dry signal. The pattern is saved with the project and with presets.
+  - *P-LOCK* (parameter locks): switch on **P-LOCK**, click a step with TRIG on, then turn one of the orange-ringed knobs – Density, Spray, Width, Pitch, Cutoff, Reso, Feedback, Diffusion or Mix. The value is stored for that step only and replaces the knob value while the step plays (filter, feedback, diffusion and mix change click-free). Steps with locks show a small dot. Right-click a knob to clear its lock, or right-click a TRIG step to clear all locks of that step. Locks are saved with the pattern.
 - **MIDI mode** (Sequencer tab):
   - *Gate:* the effect is only audible while a key is held; every note restarts the grains.
   - *Pitch:* like Gate, and the note transposes relative to C3.

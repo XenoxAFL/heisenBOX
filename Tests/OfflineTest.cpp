@@ -509,6 +509,98 @@ int main (int argc, char** argv)
         p.prepareToPlay (sr, block);
     }
 
+    // 4c4) parameter locks per step (issue #2)
+    {
+        p.presets.loadFactory (0);
+        for (int st = 0; st < HeisenBoxProcessor::kSteps; ++st)
+        {
+            for (int lane = 0; lane < HeisenBoxProcessor::NumLanes; ++lane) p.setStep (st, lane, 0);
+            p.setStep (st, HeisenBoxProcessor::Trig, st == 5 ? 0 : 1);     // step 6 has no TRIG
+            p.clearStepLocks (st);
+        }
+        setP (hg::pid::seqOn, 1.0f);
+        setP (hg::pid::seqRate, 1.0f);                                       // 1/16 at 120 BPM = 6000 samples
+        const int stepLen = 6000;
+
+        auto renderNow = [&] (AudioBuffer<float>& out) { p.prepareToPlay (sr, block); render (p, input, out); };
+        AudioBuffer<float> plain, locked;
+        renderNow (plain);
+
+        // a) API: set / get / clear
+        p.setLock (2, hg::plock::Mix, 0.0f);
+        p.setLock (5, hg::plock::Mix, 0.0f);                                 // stored, but step 6 has no TRIG -> not applied
+        bool apiOk = p.getLock (2, hg::plock::Mix) == 0.0f && p.stepHasLocks (2) && ! p.stepHasLocks (3)
+                  && std::isnan (p.getLock (2, hg::plock::Cutoff));
+        p.setLock (3, hg::plock::Cutoff, 500.0f);
+        p.clearLock (3, hg::plock::Cutoff);
+        apiOk = apiOk && ! p.stepHasLocks (3);
+        renderNow (locked);
+
+        // b) the locked step (mix 0 -> dry) differs, unlocked steps stay identical (ignoring the 5 ms ramp)
+        auto stepDiff = [&] (int step)
+        {
+            double err = 0, ref = 1e-12;
+            for (int bar = 1; bar < 4; ++bar)
+            {
+                const int start = bar * 16 * stepLen + step * stepLen + 600;
+                for (int i = start; i < start + stepLen - 600; ++i)
+                {
+                    const double d = locked.getSample (0, i) - plain.getSample (0, i);
+                    err += d * d; ref += (double) plain.getSample (0, i) * plain.getSample (0, i);
+                }
+            }
+            return std::sqrt (err / ref);
+        };
+        auto dryDiff = [&] (int step)
+        {
+            double err = 0, ref = 1e-12;
+            for (int bar = 1; bar < 4; ++bar)
+            {
+                const int stepStart = bar * 16 * stepLen + step * stepLen;
+                for (int i = stepStart + 1500; i < stepStart + stepLen; ++i)      // after the 30 ms mix ramp
+                {
+                    const double d = locked.getSample (0, i) - input.getSample (0, i);
+                    err += d * d; ref += (double) input.getSample (0, i) * input.getSample (0, i);
+                }
+            }
+            return std::sqrt (err / ref);
+        };
+        const double lockedStep = dryDiff (2), otherStep = stepDiff (8), noTrigStep = stepDiff (5);
+        const bool audioOk = lockedStep < 0.01 && otherStep < 1e-4 && noTrigStep < 1e-4 && stepDiff (2) > 0.1;
+
+        // c) click-free: the largest sample-to-sample jump stays in the range of the unlocked render
+        float maxJumpPlain = 0, maxJumpLocked = 0;
+        for (int i = 1; i < locked.getNumSamples(); ++i)
+        {
+            maxJumpPlain  = jmax (maxJumpPlain,  std::abs (plain.getSample (0, i)  - plain.getSample (0, i - 1)));
+            maxJumpLocked = jmax (maxJumpLocked, std::abs (locked.getSample (0, i) - locked.getSample (0, i - 1)));
+        }
+        const bool clickOk = maxJumpLocked <= maxJumpPlain * 1.25f + 1e-4f;
+
+        // d) stored in the project state and in user presets
+        MemoryBlock mb; p.getStateInformation (mb);
+        p.clearStepLocks (2);
+        p.setStateInformation (mb.getData(), (int) mb.getSize());
+        bool storeOk = p.getLock (2, hg::plock::Mix) == 0.0f && p.getLock (5, hg::plock::Mix) == 0.0f;
+        p.setLock (7, hg::plock::Pitch, 7.0f);
+        p.presets.saveUser ("zz P-Lock Test", "OTHER");
+        p.presets.loadFactory (0);                                         // pattern untouched by Init, but...
+        p.clearStepLocks (7);
+        for (auto& info : p.presets.getAllPresets())
+            if (! info.isFactory && info.name == "zz P-Lock Test") { p.presets.load (info); info.file.deleteFile(); }
+        storeOk = storeOk && p.getLock (7, hg::plock::Pitch) == 7.0f && p.getLock (2, hg::plock::Mix) == 0.0f;
+
+        const bool ok = apiOk && audioOk && clickOk && storeOk;
+        std::printf ("[%s] parameter locks (api %d; locked step vs dry %.4f, other step %.6f, no-TRIG step %.6f; "
+                     "max jump %.3f vs %.3f; stored %d)\n", ok ? " OK " : "FAIL", apiOk, lockedStep, otherStep, noTrigStep,
+                     maxJumpLocked, maxJumpPlain, storeOk);
+        if (! ok) ++failures;
+
+        for (int st = 0; st < HeisenBoxProcessor::kSteps; ++st) p.clearStepLocks (st);
+        setP (hg::pid::seqOn, 0.0f);
+        p.presets.loadFactory (0);
+    }
+
     // 4d) modulation matrix
     {
         p.presets.loadFactory (0);
@@ -645,6 +737,32 @@ int main (int argc, char** argv)
         }
         std::printf ("[%s] credits overlay opens from the logo and closes with Esc\n", creditsOk ? " OK " : "FAIL");
         if (! creditsOk) ++failures;
+        // P-LOCK mode snapshot (sequencer tab + main knobs)
+        {
+            p.apvts.getParameter (hg::pid::seqOn)->setValueNotifyingHost (1.0f);
+            for (int st = 0; st < HeisenBoxProcessor::kSteps; st += 2) p.setStep (st, HeisenBoxProcessor::Trig, 1);
+            p.setLock (2, hg::plock::Density, 9.0f);
+            p.setLock (2, hg::plock::Cutoff, 900.0f);
+            p.setLock (6, hg::plock::Pitch, 12.0f);
+            std::function<void (Component*)> clickPLock = [&] (Component* c)
+            {
+                if (auto* b = dynamic_cast<Button*> (c)) if (b->getButtonText() == "P-LOCK") b->triggerClick();
+                for (auto* ch : c->getChildren()) clickPLock (ch);
+            };
+            hed->showTab (2);
+            clickPLock (ed.get());
+            MessageManager::getInstance()->runDispatchLoopUntil (100);
+            p.setLockEditStep (2);
+            MessageManager::getInstance()->runDispatchLoopUntil (300);
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            auto f = outDir.getChildFile ("editor-plock.png"); f.deleteFile();
+            if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+            clickPLock (ed.get());                                             // leave P-LOCK mode
+            MessageManager::getInstance()->runDispatchLoopUntil (100);
+            for (int st = 0; st < HeisenBoxProcessor::kSteps; ++st) p.clearStepLocks (st);
+            hed->showTab (0);
+        }
+
         // beat grid + freeze quantise selector with a running (simulated) host
         {
             TestPlayHead ph2;

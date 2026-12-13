@@ -73,6 +73,10 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     morph.setTooltip ("Morph between A (current) and B");
     morphAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, pid::morph, morph);
     morph.setDoubleClickReturnValue (true, 0.0);
+
+    lockKnobs = { &density, &spray, &width, &pitch, &cutoff, &resonance, &feedback, &diffusion, &mix };
+    for (auto* k : lockKnobs)
+        k->setLockSlot (&proc, hg::plock::slotOf (k->getName()));
     for (auto* c : std::initializer_list<juce::Component*> { &captureB, &swapAB, &morph })
         root.addAndMakeVisible (c);
 
@@ -120,7 +124,16 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
         slotRows.push_back (std::make_unique<hg::ui::ModSlotRow> (proc, i));
         tabComponents[1].add (slotRows.back().get());
     }
-    tabComponents[2] = { &seqOn, &seqRate, &seqSteps, &midiMode, &stepGrid };
+    // parameter locks (#2)
+    pLockBtn.setTooltip ("P-LOCK: click a TRIG step, then turn a highlighted knob to lock its value on that step");
+    pLockBtn.onClick = [this]
+    {
+        pLockMode = ! pLockMode;
+        if (! pLockMode) proc.setLockEditStep (-1);
+        root.repaint();
+    };
+    stepGrid.isLockMode = [this] { return pLockMode; };
+    tabComponents[2] = { &seqOn, &seqRate, &seqSteps, &midiMode, &stepGrid, &pLockBtn };
     for (auto& list : tabComponents)
         for (auto* c : list) root.addChildComponent (c);
 
@@ -185,6 +198,13 @@ void HeisenBoxEditor::timerCallback()
     redoBtn.setEnabled (proc.undoManager.canRedo());
     swapAB.setToggleState (proc.hasMorphTarget(), juce::dontSendNotification);
     for (auto* k : allKnobs) k->refreshMod();
+    for (auto* k : lockKnobs) k->refreshLock();
+    pLockBtn.setToggleState (pLockMode, juce::dontSendNotification);
+    if (pLockMode != lastPLockMode || proc.getLockEditStep() != lastLockStep)
+    {
+        lastPLockMode = pLockMode; lastLockStep = proc.getLockEditStep();
+        root.repaint();
+    }
     diceMtx.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceMatrix), juce::dontSendNotification);
     diceSeq.setToggleState (proc.getDiceInclude (HeisenBoxProcessor::DiceSeq), juce::dontSendNotification);
     morph.setEnabled (proc.hasMorphTarget());
@@ -351,6 +371,7 @@ void HeisenBoxEditor::layoutRoot()
         c.setBounds (114, yy, w, 38);
     };
     seqRow ("Seq",   seqOn,    y0 - 4, 90);
+    pLockBtn.setBounds (222, y0 - 2, 116, 34);
     seqOn.setBounds (110, y0 - 6, 90, 44);
     seqRow ("Rate",  seqRate,  y0 + 42, 230);
     seqRow ("Steps", seqSteps, y0 + 88, 230);
@@ -418,8 +439,18 @@ void HeisenBoxEditor::paintRoot (juce::Graphics& g)
             g.setColour (col::border);
             g.drawRoundedRectangle (t, 10.0f, 1.0f);
         }
-        g.setColour (col::dim);
+        g.setColour (pLockMode ? juce::Colours::transparentBlack : col::dim);
         drawSpaced (g, "DRAG A SOURCE ONTO ANY KNOB", { 880.0f, modPanel.getY() + 26.0f, 396.0f, 18.0f },
+                    juce::Justification::centredRight, font (Weight::SemiBold, 11.5f, 0.18f));
+    }
+    if (pLockMode)
+    {
+        const int st = proc.getLockEditStep();
+        const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
+        const juce::String hint = st >= 0 ? "P-LOCK STEP " + juce::String (st + 1) + dot + "TURN AN ORANGE-RINGED KNOB"
+                                          : "P-LOCK" + dot + "CLICK A TRIG STEP IN THE SEQUENCER";
+        g.setColour (col::accent);
+        drawSpaced (g, hint, { 560.0f, modPanel.getY() + 26.0f, 716.0f, 18.0f },
                     juce::Justification::centredRight, font (Weight::SemiBold, 11.5f, 0.18f));
     }
     if (currentTab == 2 && proc.isMidiActive())
