@@ -329,7 +329,7 @@ void Segmented::paint (juce::Graphics& g)
         }
         g.setColour (i == selected ? col::text : col::label);
         drawSpaced (g, labels[i], cell, juce::Justification::centred,
-                    font (i == selected ? Weight::Bold : Weight::SemiBold, juce::jmin (17.0f, inner.getHeight() * 0.42f), 0.06f));
+                    font (i == selected ? Weight::Bold : Weight::SemiBold, juce::jlimit (12.0f, 17.0f, inner.getHeight() * 0.42f), 0.06f));
     }
 }
 
@@ -439,13 +439,27 @@ void BufferView::paint (juce::Graphics& g)
         }
     }
 
-    const bool frozen = proc.apvts.getRawParameterValue (pid::freeze)->load() > 0.5f;
+    g.setColour (col::label);
+    drawSpaced (g, "FREEZE AT", { header.getX() + 130.0f, header.getCentreY() - 9.0f, 110.0f, 18.0f },
+                juce::Justification::centredLeft, font (Weight::SemiBold, 13.0f, 0.18f));
+
+    const bool frozen = proc.apvts.getRawParameterValue (pid::freeze)->load() > 0.5f && ! proc.isFreezeArmed();
+    const bool armed  = proc.isFreezeArmed();
     const double win = juce::jmax (64.0, eng.getDisplayWindow());
     const double sr  = juce::jmax (1.0, proc.getSampleRate());
+    const auto grid = proc.getGridInfo();
     {
         juce::String info = juce::String (win / sr, 2) + " s";
+        if (proc.apvts.getRawParameterValue (pid::sync)->load() > 0.5f && grid.bpm > 0.0)
+        {
+            const double beats = win / (sr * 60.0 / grid.bpm);
+            info = beats >= 4.0 ? juce::String (beats / 4.0, beats >= 8.0 ? 0 : 0) + (beats >= 8.0 ? " BARS" : " BAR")
+                                : juce::String (beats, 0) + (beats > 1.5 ? " BEATS" : " BEAT");
+        }
         if (frozen) info = juce::String::fromUTF8 ("FROZEN  \xc2\xb7  ") + info;
-        g.setColour (frozen ? col::accent : col::label);
+        if (armed)  info = juce::String::fromUTF8 ("ARMED  \xc2\xb7  ") + info;
+        const bool blinkOn = ! armed || (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
+        g.setColour (frozen || armed ? col::accent.withAlpha (blinkOn ? 1.0f : 0.35f) : col::label);
         drawSpaced (g, info, header, juce::Justification::centredRight, font (Weight::SemiBold, 13.0f, 0.18f));
     }
 
@@ -485,6 +499,33 @@ void BufferView::paint (juce::Graphics& g)
     g.fillPath (wf);
 
     auto xFor = [&] (double pos) { return wave.getX() + (float) ((pos - startS) / win) * wave.getWidth(); };
+
+    // beat / bar grid while synced to a playing host
+    if (grid.visible && grid.bpm > 0.0)
+    {
+        const double spb = sr * 60.0 / grid.bpm;
+        const double beatEnd = grid.ppqAtWrite, beatStart = beatEnd - win / spb;
+        if (win / spb < 256.0)
+            for (double b = std::ceil (beatStart); b <= beatEnd; b += 1.0)
+            {
+                const double rel = (b - grid.barStart) / (double) juce::jmax (1, grid.beatsPerBar);
+                const bool isBar = std::abs (rel - std::round (rel)) < 1e-6;
+                const float x = xFor (writeNow - (beatEnd - b) * spb);
+                if (isBar)
+                {
+                    g.setColour (col::text.withAlpha (0.38f));
+                    g.fillRect (x - 0.75f, area.getY() + 2.0f, 1.5f, area.getHeight() - 4.0f);
+                }
+                else
+                {
+                    g.setColour (col::text.withAlpha (0.10f));
+                    g.fillRect (x - 0.5f, wave.getY(), 1.0f, wave.getHeight());
+                    g.setColour (col::text.withAlpha (0.45f));
+                    g.fillRect (x - 0.5f, area.getY() + 2.0f, 1.0f, 7.0f);
+                    g.fillRect (x - 0.5f, area.getBottom() - 9.0f, 1.0f, 7.0f);
+                }
+            }
+    }
 
     // hover / scrub cursor
     const float cursorX = dragX >= 0.0f ? dragX : hoverX;

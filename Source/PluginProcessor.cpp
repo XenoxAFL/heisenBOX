@@ -30,7 +30,7 @@ HeisenBoxProcessor::HeisenBoxProcessor()
     raw.shape = get (pid::shape);         raw.scale = get (pid::scale);         raw.feedback = get (pid::feedback);
     raw.diffusion = get (pid::diffusion); raw.transient = get (pid::transient);
     raw.seqOn = get (pid::seqOn);         raw.seqRate = get (pid::seqRate);     raw.seqSteps = get (pid::seqSteps);
-    raw.midiMode = get (pid::midiMode);
+    raw.midiMode = get (pid::midiMode);   raw.freezeQuant = get (pid::freezeQuant);
 
     syncFlag->store (raw.sync->load() > 0.5f);
 
@@ -42,7 +42,7 @@ HeisenBoxProcessor::HeisenBoxProcessor()
         if (rp == nullptr || (int) morphTable.size() >= kMaxParams) continue;
         const bool discrete = dynamic_cast<juce::AudioParameterFloat*> (rp) == nullptr;
         const auto& id = rp->paramID;
-        const bool morphable = id != pid::morph && id != pid::freeze && ! id.endsWith ("Src") && ! id.endsWith ("Dst")
+        const bool morphable = id != pid::morph && id != pid::freeze && id != pid::freezeQuant && ! id.endsWith ("Src") && ! id.endsWith ("Dst")
                                && ! id.startsWith ("seq") && id != pid::midiMode;
         morphTable.push_back ({ apvts.getRawParameterValue (rp->paramID), rp, discrete, morphable });
     }
@@ -280,7 +280,15 @@ void HeisenBoxProcessor::applyPendingAnchor()
 {
     const double req = anchorRequest.exchange (-1.0);
     if (req >= 0.0)
-        engine.setAnchorNormalised (req, P (raw.window) * sampleRate);
+        engine.setAnchorNormalised (req, windowSamplesFor (P (raw.sync) > 0.5f, sampleRate * 60.0 / hostBpm.load()));
+}
+
+double HeisenBoxProcessor::windowSamplesFor (bool sync, double samplesPerBeat) const
+{
+    const float seconds = P (raw.window);
+    if (! sync) return seconds * sampleRate;
+    const auto* prm = apvts.getParameter (pid::window);
+    return map::windowDivs[(size_t) map::windowDivIndex (prm->convertTo0to1 (seconds))].beats * samplesPerBeat;
 }
 
 void HeisenBoxProcessor::randomise()
@@ -456,10 +464,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeisenBoxProcessor::createLa
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::xfade, v }, "X-Fade",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pctAttr));
 
-    layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::window, v }, "Buffer",
-        NormalisableRange<float> (0.05f, 8.0f, 0.0f, 0.4f), 2.0f,
-        AudioParameterFloatAttributes().withLabel ("s").withStringFromValueFunction ([] (float x, int)
-        { return x < 1.0f ? String (roundToInt (x * 1000.0f)) + " ms" : String (x, 2) + " s"; })));
+    {
+        NormalisableRange<float> winRange (0.05f, 8.0f, 0.0f, 0.4f);
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::window, v }, "Buffer", winRange, 2.0f,
+            AudioParameterFloatAttributes().withLabel ("s").withStringFromValueFunction ([sync, winRange] (float x, int)
+            {
+                if (sync->load()) return String (map::windowDivs[(size_t) map::windowDivIndex (winRange.convertTo0to1 (x))].name);
+                return x < 1.0f ? String (roundToInt (x * 1000.0f)) + " ms" : String (x, 2) + " s";
+            })));
+    }
 
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { pid::freeze, v }, "Freeze", false));
 
@@ -558,6 +571,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeisenBoxProcessor::createLa
     for (auto& d : mod::seqRates) seqRateNames.add (d.name);
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::seqRate, v }, "Seq Rate", seqRateNames, 1));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::seqSteps, v }, "Seq Steps", StringArray { "4", "8", "12", "16" }, 3));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::freezeQuant, v }, "Freeze Quantize",
+        StringArray { "Off", "Beat", "Bar" }, 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::midiMode, v }, "MIDI Mode",
         StringArray { "Off", "Gate", "Pitch", "Freeze" }, 0));
 
@@ -602,6 +617,7 @@ void HeisenBoxProcessor::prepareToPlay (double sr, int)
     seqWet = 1.0f; midiGate = 1.0f; stepActive = false; activeStep = -1; seqFreePos = 0.0;
     lastSeqIndex = std::numeric_limits<juce::int64>::min();
     notesHeld.fill (false); heldCount = 0; midiPitch = 0; midiFreeze = false;
+    freezeActive = false; lastFreezeIndex = std::numeric_limits<juce::int64>::min(); freezeArmed.store (false);
     lastGridIndex = std::numeric_limits<juce::int64>::min();
     coefCountdown = 0;
 }
@@ -614,7 +630,8 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     if (numCh == 0 || n == 0) return;
 
     // ---- host tempo
-    double bpm = 120.0, ppq = 0.0;
+    double bpm = 120.0, ppq = 0.0, barStart = 0.0;
+    int beatsPerBar = 4;
     bool playing = false, hasPpq = false;
     if (auto* ph = getPlayHead())
     {
@@ -622,6 +639,10 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         {
             if (auto b = pos->getBpm()) bpm = juce::jlimit (20.0, 999.0, *b);
             if (auto p = pos->getPpqPosition()) { ppq = *p; hasPpq = true; }
+            if (auto bs = pos->getPpqPositionOfLastBarStart()) barStart = *bs;
+            if (auto ts = pos->getTimeSignature())
+                if (ts->numerator > 0 && ts->denominator > 0)
+                    beatsPerBar = juce::jmax (1, juce::roundToInt (ts->numerator * 4.0 / ts->denominator));
             playing = pos->getIsPlaying();
         }
     }
@@ -655,8 +676,15 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     gs.pitchSemis    = P (raw.pitch);
     gs.direction     = (int) P (raw.direction);
     gs.xfade         = P (raw.xfade) * 0.01;
-    gs.window        = P (raw.window) * sampleRate;
-    gs.freeze        = P (raw.freeze) > 0.5f;
+    gs.window        = windowSamplesFor (sync, samplesPerBeat);
+
+    // ---- freeze, optionally quantised to the next beat / bar while the host is playing
+    const bool freezeRequest = P (raw.freeze) > 0.5f;
+    const int  freezeQuant   = (int) P (raw.freezeQuant);
+    const bool quantiseFreeze = freezeQuant > 0 && playing && hasPpq;
+    const double freezeGrid  = freezeQuant == 1 ? 1.0 : (double) beatsPerBar;
+    if (! quantiseFreeze) { freezeActive = freezeRequest; lastFreezeIndex = std::numeric_limits<juce::int64>::min(); }
+    gs.freeze = freezeActive;
     gs.shuffle       = P (raw.shuffle) * 0.01;
     gs.randomize     = P (raw.randomize) * 0.01;
     gs.lenModDepth   = P (raw.lenModDepth) * 0.01;
@@ -759,6 +787,23 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             pitchLfo.phase  += pitchInc; pitchLfo.phase  -= std::floor (pitchLfo.phase);
             filterLfo.phase += filtInc;  filterLfo.phase -= std::floor (filterLfo.phase);
             gateLfo.phase   += gateInc;  gateLfo.phase   -= std::floor (gateLfo.phase);
+        }
+
+        // ---- quantised freeze: switch exactly on the beat / bar
+        if (quantiseFreeze)
+        {
+            const double beat = ppq + (double) i * beatsPerSample;
+            const auto idx = (juce::int64) std::floor ((beat - barStart) / freezeGrid + 1e-9);
+            const bool boundary = lastFreezeIndex != std::numeric_limits<juce::int64>::min() && idx != lastFreezeIndex;
+            lastFreezeIndex = idx;
+            if (boundary && freezeRequest != freezeActive)
+            {
+                freezeActive = freezeRequest;
+                gs.freeze = freezeActive;
+                if (freezeActive)
+                    engine.setAnchorNormalised (0.0, gs.window);   // loop the last window, starting on the grid
+                rebuild();
+            }
         }
 
         // ---- MIDI (sample accurate)
@@ -917,6 +962,15 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     for (int c = 2; c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, n);
     engine.publishDisplayState (gs.window);
     midiActive.store (heldCount > 0);
+
+    // beat grid for the buffer view (the ppq of the newest recorded sample)
+    freezeArmed.store (quantiseFreeze && freezeRequest != freezeActive);
+    if (! freezeActive) ppqAtWrite = ppq + (double) n * beatsPerSample;
+    gridVisible.store (sync && playing && hasPpq);
+    gridPpq.store (ppqAtWrite);
+    gridBpm.store (bpm);
+    gridBarStart.store (barStart);
+    gridBeatsPerBar.store (beatsPerBar);
 }
 
 //==============================================================================

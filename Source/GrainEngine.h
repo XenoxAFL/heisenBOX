@@ -313,7 +313,7 @@ private:
 
         // the anchor itself wraps against the unpitched range, so that random or
         // modulated pitch does not throw the play position around
-        const double hiRef = s.freeze ? now - (double) dur - 4.0 : now - 4.0;
+        const double hiRef = now - 4.0;   // the loop window always ends at the write head (frozen or not)
         const double loRef = hiRef - win;
         if (! anchorValid) { anchor = hiRef; anchorValid = true; }
         if (anchor > hiRef) anchor -= win * std::ceil ((anchor - hiRef) / win);
