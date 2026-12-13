@@ -1,9 +1,11 @@
-<img width="1023" height="884" alt="Bildschirmfoto 2026-12-12 um 22 48 16" src="https://github.com/user-attachments/assets/d50dea1c-bb3c-4481-b994-e35c4d1075df" />
+
 # heisenBOX – Granular Buffer Effect
 
 **Particular Sound** · VST3 / AU / CLAP / Standalone · macOS (Universal) & Windows
 
 An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a simple granular effect that continuously records the incoming audio into a buffer and plays it back in slices (grains). After each repetition the loop point moves on.
+
+<img width="1023" height="884" alt="Bildschirmfoto 2026-12-12 um 22 48 16" src="https://github.com/user-attachments/assets/d50dea1c-bb3c-4481-b994-e35c4d1075df" />
 
 ## Features
 
