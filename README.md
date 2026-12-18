@@ -7,6 +7,8 @@ An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a sim
 
 <img width="1023" height="884" alt="Bildschirmfoto 2026-12-12 um 22 48 16" src="https://github.com/user-attachments/assets/d50dea1c-bb3c-4481-b994-e35c4d1075df" />
 
+If you like my work, buy me a coffee: https://buymeacoffee.com/xenox_particularsound
+
 ## Features
 
 ### Grain engine (as in the Heizenbox)
