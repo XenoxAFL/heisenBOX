@@ -1,7 +1,7 @@
 
 # heisenBOX – Granular Buffer Effect
 
-**Particular Sound** · VST3 / AU / CLAP / Standalone · macOS (Universal) & Windows
+**Particular-Sound** · VST3 / AU / CLAP / Standalone · macOS (Universal) & Windows
 
 An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a simple granular effect that continuously records the incoming audio into a buffer and plays it back in slices (grains). After each repetition the loop point moves on.
 
@@ -42,7 +42,7 @@ If you like my work, buy me a coffee: https://buymeacoffee.com/xenox_particulars
   - *Freeze:* a held key freezes the buffer.
   - Route a MIDI track to heisenBOX in your DAW. In Logic, insert it as a "MIDI-controlled effect".
 
-Click the Particular Sound logo to open the credits; the version number is shown next to it. The window can be resized; its size is saved with the project and used as the default for new instances.
+Click the Particular-Sound logo to open the credits; the version number is shown next to it. The window can be resized; its size is saved with the project and used as the default for new instances.
 
 Double-click a control to reset it to its default. MIDI learn works through your DAW's controller assignment; all parameters are automatable.
 
@@ -55,8 +55,8 @@ Double-click a control to reset it to its default. MIDI learn works through your
 
 ### Presets
 38 factory presets in the categories CLOUD, STUTTER, STRETCH, PITCH, LO-FI, RHYTHM, TEXTURE and OTHER. Save your own presets with the disk icon. They are stored here:
-- macOS: `~/Library/Application Support/Particular Sound/heisenBOX/Presets`
-- Windows: `%APPDATA%\Particular Sound\heisenBOX\Presets`
+- macOS: `~/Library/Application Support/Particular-Sound/heisenBOX/Presets`
+- Windows: `%APPDATA%\Particular-Sound\heisenBOX\Presets`
 
 **Adding factory presets:** every `.hgpreset` file in the repository's `Presets/` folder is embedded into the plugin at build time and shows up as a factory preset (category taken from the file). To add one, save it as a user preset in the plugin and copy the file from the user preset folder above into `Presets/`.
 

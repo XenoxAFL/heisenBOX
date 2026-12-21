@@ -356,7 +356,8 @@ namespace
         juce::PropertiesFile::Options o;
         o.applicationName     = "settings";
         o.filenameSuffix      = ".xml";
-        o.folderName          = juce::String ("Particular Sound") + juce::File::getSeparatorString() + JucePlugin_Name;
+        hg::PresetManager::userDataFolder();   // migrates the folder of the old company spelling first
+        o.folderName          = juce::String (JucePlugin_Manufacturer) + juce::File::getSeparatorString() + JucePlugin_Name;
         o.osxLibrarySubFolder = "Application Support";
         o.storageFormat       = juce::PropertiesFile::storeAsXML;
         return std::make_unique<juce::PropertiesFile> (o);
