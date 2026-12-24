@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.22)
 
 # ---------------------------------------------------------------------------
-#  heisenBOX – granular buffer effect (Particular Sound)
+#  heisenBOX – granular buffer effect (Particular-Sound)
 #  Name/IDs centrally here. Rename the product by changing these values.
 # ---------------------------------------------------------------------------
 set(PRODUCT_NAME      "heisenBOX")
-set(COMPANY_NAME      "Particular Sound")
+set(COMPANY_NAME      "Particular-Sound")
 set(BUNDLE_ID         "de.particularsound.heisenbox")
 set(PLUGIN_CODE       "Hbox")
 set(MANUFACTURER_CODE "PtSd")
@@ -119,6 +119,7 @@ if(HG_BUILD_TESTS)
     target_compile_definitions(HeisenBoxTest PRIVATE
         JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         JucePlugin_Name="${PRODUCT_NAME}"
+        JucePlugin_Manufacturer="${COMPANY_NAME}"
         JucePlugin_VersionString="${PROJECT_VERSION}")
     target_link_libraries(HeisenBoxTest PRIVATE
         HeisenBoxData juce::juce_audio_utils juce::juce_dsp

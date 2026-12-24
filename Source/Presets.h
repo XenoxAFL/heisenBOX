@@ -18,6 +18,10 @@ public:
 
     static const juce::StringArray& categories();
     static juce::File userPresetFolder();
+    /** <app data>/<company>/<product>; copies the folder of the old company spelling on first use. */
+    static juce::File userDataFolder();
+    /** Copies `oldFolder` to `newFolder` if only the old one exists. Returns true if it copied. */
+    static bool migrateFolder (const juce::File& oldFolder, const juce::File& newFolder);
 
     int getNumFactory() const;
     juce::Array<PresetInfo> getAllPresets() const;   // factory first, then user (sorted)

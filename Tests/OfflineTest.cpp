@@ -198,6 +198,29 @@ int main (int argc, char** argv)
         if (! ok) ++failures;
     }
 
+    // 2c) company rename: user folder of the old spelling is copied once (temporary folders only)
+    {
+        auto tmp = File::getSpecialLocation (File::tempDirectory).getChildFile ("hb-migrate-" + String (Random().nextInt (1 << 30)));
+        auto oldF = tmp.getChildFile ("Particular Sound").getChildFile ("heisenBOX");
+        auto newF = tmp.getChildFile ("Particular-Sound").getChildFile ("heisenBOX");
+        oldF.getChildFile ("Presets").createDirectory();
+        oldF.getChildFile ("Presets").getChildFile ("Mine.hgpreset").replaceWithText ("<HeisenBoxPreset name=\"Mine\"/>");
+        oldF.getChildFile ("settings.xml").replaceWithText ("<PROPERTIES/>");
+        const bool first  = hg::PresetManager::migrateFolder (oldF, newF);
+        const bool copied = newF.getChildFile ("Presets").getChildFile ("Mine.hgpreset").existsAsFile()
+                         && newF.getChildFile ("settings.xml").existsAsFile();
+        const bool oldKept = oldF.getChildFile ("Presets").getChildFile ("Mine.hgpreset").existsAsFile();
+        newF.getChildFile ("Presets").getChildFile ("New.hgpreset").replaceWithText ("x");
+        const bool second = hg::PresetManager::migrateFolder (oldF, newF);      // must not run again / overwrite
+        const bool untouched = newF.getChildFile ("Presets").getChildFile ("New.hgpreset").existsAsFile();
+        tmp.deleteRecursively();
+        const bool ok = first && copied && oldKept && ! second && untouched
+                     && String (JucePlugin_Manufacturer) == "Particular-Sound"
+                     && hg::PresetManager::userPresetFolder().getFullPathName().contains ("Particular-Sound");
+        std::printf ("[%s] company folder migration (copied %d, old kept %d, runs once %d)\n", ok ? " OK " : "FAIL", copied, oldKept, ! second);
+        if (! ok) ++failures;
+    }
+
     // 3) parameter fuzz: random parameter jumps every block
     {
         Random rnd (42);
