@@ -8,7 +8,7 @@ class HeisenBoxEditor : public juce::AudioProcessorEditor,
                           private juce::Timer
 {
 public:
-    static constexpr int kW = 1320, kH = 1152;
+    static constexpr int kW = 1200, kH = 940;     // same design size as outSIDer
 
     explicit HeisenBoxEditor (HeisenBoxProcessor&);
     ~HeisenBoxEditor() override;
@@ -99,13 +99,14 @@ private:
 
     juce::Array<hg::ui::Knob*> allKnobs;
 
-    hg::ui::PresetBrowser browser;
-    hg::ui::ClickArea logoClick;
+    std::unique_ptr<hg::ui::LogoButton> logoButton;
+    hg::ui::Scope scope;
     std::unique_ptr<hg::ui::CreditsOverlay> credits;
-    std::unique_ptr<juce::AlertWindow> saveWindow;
+    hg::ui::SavePresetOverlay saveOverlay;
+    hg::ui::PresetBrowser browser;            // must stay the last child of root (test)
 
     // section rectangles (design coordinates) for painting
-    juce::Rectangle<float> topBar, grainPanel, pitchPanel, cloudPanel, outPanel, modPanel;
+    juce::Rectangle<float> topBar, grainPanel, pitchPanel, cloudPanel, outPanel, modPanel, fxKnobArea;
     juce::Array<float> modDividers;
     struct Caption { juce::String text; juce::Rectangle<float> r; juce::Justification j; int tab = -1; };
     juce::Array<Caption> captions;

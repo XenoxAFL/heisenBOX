@@ -43,7 +43,7 @@ If you like my work, buy me a coffee: https://buymeacoffee.com/xenox_particulars
   - *Freeze:* a held key freezes the buffer.
   - Route a MIDI track to heisenBOX in your DAW. In Logic, insert it as a "MIDI-controlled effect".
 
-Click the Particular-Sound logo to open the credits; the version number is shown next to it. The window can be resized; its size is saved with the project and used as the default for new instances.
+The interface uses the same design system as outSIDer (layout grid, brushed panels, knobs, preset browser and save dialog), with a small output oscilloscope in the header. Click the Particular-Sound logo to open the credits; the version number is shown next to the product name. The window can be resized; its size is saved with the project and used as the default for new instances.
 
 Double-click a control to reset it to its default. MIDI learn works through your DAW's controller assignment; all parameters are automatable.
 
@@ -86,7 +86,7 @@ The plugins end up in `build/HeisenBox_artefacts/Release/` (VST3, AU, CLAP, Stan
 **Offline tests (optional):** `cmake -S . -B build -DHG_BUILD_TESTS=ON && cmake --build build --target HeisenBoxTest`, then run `HeisenBoxTest`. It checks pass-through, the grain cloud, scale quantisation, all presets, parameter fuzzing, state save/restore, morph, undo/redo, dice locks, the mod matrix, the sequencer and MIDI, and renders every preset as a WAV file into `test-output/`.
 
 ## Renaming
-Product name, manufacturer, bundle ID and plugin codes are at the top of `CMakeLists.txt`. The logo text in the GUI is drawn in `Source/PluginEditor.cpp` (`paintRoot`).
+Product name, manufacturer, bundle ID and plugin codes are at the top of `CMakeLists.txt`. The product name in the GUI is drawn by `drawProductName` in `Source/UI.cpp`; the layout lives in `Source/PluginEditor.cpp` (`layoutRoot`).
 
 ## Disclaimer
 heisenBOX is inspired by the Heizenbox (SXP). It is an independent project, is not affiliated with SXP and contains no code from the original.

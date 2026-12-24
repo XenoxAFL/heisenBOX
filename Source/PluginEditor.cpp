@@ -49,6 +49,7 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
       midiMode (*p.apvts.getParameter (pid::midiMode), { "Off", "Gate", "Pitch", "Freeze" }),
       stepGrid (p),
       fxGrid (p),
+      scope ([&p] (float* d, int n) { return p.readScope (d, n); }),
       browser (p.presets)
 {
     setLookAndFeel (&laf);
@@ -178,12 +179,23 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     }
 
     // logo -> credits (#5)
-    logoClick.setTooltip ("About heisenBOX");
-    logoClick.onClick = [this] { showCredits (true); };
-    root.addAndMakeVisible (logoClick);
+    logoButton = std::make_unique<hg::ui::LogoButton> (logo);
+    logoButton->setTooltip ("Credits");
+    logoButton->onClick = [this] { showCredits (true); };
+    root.addAndMakeVisible (*logoButton);
+    root.addAndMakeVisible (scope);
     credits = std::make_unique<hg::ui::CreditsOverlay> (logo);
     credits->onClose = [this] { showCredits (false); };
     root.addChildComponent (*credits);
+
+    saveOverlay.nameExists = [this] (const juce::String& n)
+    {
+        for (auto& pr : proc.presets.getAllPresets())
+            if (! pr.isFactory && pr.name.equalsIgnoreCase (n)) return true;
+        return false;
+    };
+    saveOverlay.save = [this] (const juce::String& n, const juce::String& c) { return proc.presets.saveUser (n, c); };
+    root.addChildComponent (saveOverlay);
 
     root.addChildComponent (browser);
     browser.onClose = [this] { browser.setVisible (false); };
@@ -198,12 +210,12 @@ HeisenBoxEditor::HeisenBoxEditor (HeisenBoxProcessor& p)
     if (auto* c = getConstrainer())
     {
         c->setFixedAspectRatio ((double) kW / (double) kH);
-        c->setSizeLimits (kW / 2, kH / 2, kW * 4 / 3, kH * 4 / 3);
+        c->setSizeLimits (kW / 2, kH / 2, kW * 3 / 2, kH * 3 / 2);
     }
     // restore the last window size (per project, otherwise the last size used)
     {
-        const int minW = kW / 2, maxW = kW * 4 / 3;
-        const int w = juce::jlimit (minW, maxW, proc.getSavedEditorWidth (kW * 7 / 10));
+        const int minW = kW / 2, maxW = kW * 3 / 2;
+        const int w = juce::jlimit (minW, maxW, proc.getSavedEditorWidth (kW * 3 / 4));
         setSize (w, juce::roundToInt ((double) w * kH / kW));
         sizeRestored = true;
     }
@@ -290,141 +302,170 @@ void HeisenBoxEditor::resized()
 
 void HeisenBoxEditor::layoutRoot()
 {
+    // Same grid as outSIDer: 1200 x 940, header 94 px, global strip, brushed panels, 70 px knobs.
     captions.clear();
-    auto cap = [this] (const juce::String& t, float x, float y, float w, juce::Justification j = juce::Justification::centredLeft)
-    { captions.add ({ t, { x, y, w, 18.0f }, j }); };
+    auto cap = [this] (const juce::String& t, int x, int y, int w, juce::Justification j = juce::Justification::centredLeft, int tab = -1)
+    { captions.add ({ t, { (float) x, (float) y, (float) w, 16.0f }, j, tab }); };
 
-    // header
-    presetBar.setBounds (366, 34, 548, 58);
+    // ---- header
+    presetBar.setBounds (330, 32, 390, 34);       // prev / preset / next / save (outSIDer positions)
+    scope.setBounds (782, 32, 112, 34);
+    logoButton->setBounds (kW - 32 - 262, 22, 262, 56);
 
-    // top bar
-    topBar = { 20.0f, 122.0f, (float) kW - 40.0f, 112.0f };
-    const int ty = 122 + 46, th = 50, cy = 138;
-    timing.setBounds (44, ty, 180, th);        cap ("Timing",    44,  cy, 180, juce::Justification::centred);
-    direction.setBounds (244, ty, 330, th);    cap ("Direction", 244, cy, 330, juce::Justification::centred);
-    shape.setBounds (594, ty, 350, th);        cap ("Shape",     594, cy, 350, juce::Justification::centred);
-    filterType.setBounds (964, ty, 214, th);   cap ("Filter",    964, cy, 214, juce::Justification::centred);
-    freeze.setBounds (1192, ty, 96, th);       cap ("Freeze",    1192, cy, 96, juce::Justification::centred);
-
-    // buffer
-    bufferView.setBounds (20, 248, kW - 40, 200);
-    undoBtn.setBounds (788, 254, 36, 36);
-    redoBtn.setBounds (832, 254, 36, 36);
-    diceBtn.setBounds (888, 254, 36, 36);
-    diceMtx.setBounds (930, 257, 54, 30);
-    diceFx.setBounds (1046, 257, 54, 30);
-    if (freezeQuant != nullptr) freezeQuant->setBounds (270, 254, 240, 36);
-    diceSeq.setBounds (988, 257, 54, 30);
-
-    // main panels
-    const int py = 462, ph = 402;
-    const int r1 = py + 50, r2 = py + 240, kh = 150, kw = 108;
-    grainPanel = { 20.0f,   (float) py, 372.0f, (float) ph };
-    pitchPanel = { 406.0f,  (float) py, 372.0f, (float) ph };
-    cloudPanel = { 792.0f,  (float) py, 372.0f, (float) ph };
-    outPanel   = { 1178.0f, (float) py, 122.0f, (float) ph };
-
-    auto row = [&] (std::initializer_list<Knob*> knobs, int x0, int y, int w)
+    // ---- global strip
+    topBar = { 24.0f, 94.0f, (float) kW - 48.0f, 88.0f };
     {
-        int x = x0;
-        for (auto* k : knobs) { k->setBounds (x, y, w, kh); x += w; }
+        struct G { const char* name; juce::Component* ctl; int w; };
+        G groups[] = { { "Timing", &timing, 150 }, { "Direction", &direction, 280 }, { "Shape", &shape, 300 },
+                       { "Filter", &filterType, 230 }, { "Freeze", &freeze, 70 } };
+        int total = 0;
+        for (auto& gr : groups) total += gr.w;
+        const int gap = ((int) topBar.getWidth() - 40 - total) / 4;
+        int x = (int) topBar.getX() + 20;
+        for (auto& gr : groups)
+        {
+            cap (gr.name, x, 94 + 14, gr.w, juce::Justification::centred);
+            if (gr.ctl == &freeze) gr.ctl->setBounds (x + gr.w / 2 - 23, 94 + 40, 46, 32);
+            else                   gr.ctl->setBounds (x, 94 + 40, gr.w, 34);
+            x += gr.w + gap;
+        }
+    }
+
+    // ---- buffer
+    const int by = 194, bh = 160;
+    bufferView.setBounds (24, by, kW - 48, bh);
+    if (freezeQuant != nullptr) freezeQuant->setBounds (264, by + 10, 210, 32);
+    undoBtn.setBounds (774, by + 10, 32, 32);
+    redoBtn.setBounds (812, by + 10, 32, 32);
+    diceBtn.setBounds (858, by + 10, 32, 32);
+    diceMtx.setBounds (898, by + 11, 50, 30);
+    diceSeq.setBounds (954, by + 11, 50, 30);
+    diceFx.setBounds (1010, by + 11, 50, 30);
+
+    // ---- main panels
+    static constexpr int kw = 70, kh = 86;
+    const int py = by + bh + 8, ph = 298;
+    auto row = [&] (std::initializer_list<Knob*> knobs, juce::Rectangle<float> panel, int y)
+    {
+        // knobs spread evenly across the panel, 70 px wide like outSIDer
+        const int n = (int) knobs.size();
+        const float slot = (panel.getWidth() - 36.0f) / 3.0f;
+        float x = panel.getCentreX() - slot * (float) n * 0.5f;
+        for (auto* k : knobs) { k->setBounds (juce::roundToInt (x + (slot - kw) * 0.5f), y, kw, kh); x += slot; }
     };
+    const float pw = 300.0f, ppw = 352.0f, ow = (float) kW - 48.0f - 2 * pw - ppw - 24.0f;
+    grainPanel = { 24.0f, (float) py, pw, (float) ph };
+    pitchPanel = { grainPanel.getRight() + 8.0f, (float) py, ppw, (float) ph };
+    cloudPanel = { pitchPanel.getRight() + 8.0f, (float) py, pw, (float) ph };
+    outPanel   = { cloudPanel.getRight() + 8.0f, (float) py, ow, (float) ph };
 
-    row ({ &length, &repeats, &offset },  44, r1, kw);
-    row ({ &xfade, &window, &transient }, 44, r2, kw);
-    cap ("Grain",    44, (float) py + 20, 324, juce::Justification::centred);
-    cap ("Playback", 44, (float) r2 - 26, 324, juce::Justification::centred);
+    const int r1 = py + 58, c2 = py + 170, r2 = py + 192;
+    auto title = [&] (const juce::String& t, juce::Rectangle<float> panel)
+    { captions.add ({ t, { panel.getX() + 22.0f, (float) py + 16.0f, panel.getWidth() - 44.0f, 30.0f }, juce::Justification::centredLeft, -1 }); };
+    auto sub = [&] (const juce::String& t, juce::Rectangle<float> panel)
+    { cap (t, (int) panel.getX() + 22, c2, (int) panel.getWidth() - 44); };
 
-    row ({ &pitch, &randomize, &shuffle }, 430, r1, kw);
-    cap ("Pitch & Chaos", 430, (float) py + 20, 324, juce::Justification::centred);
-    cap ("Scale",         430, (float) r2 - 26, 324, juce::Justification::centred);
-    scale.setBounds (426, r2 - 4, 332, 46);
-    cap ("Morph",         430, (float) r2 + 60, 324, juce::Justification::centred);
-    captureB.setBounds (426, r2 + 88, 64, 38);
-    swapAB.setBounds (496, r2 + 88, 82, 38);
-    morph.setBounds (590, r2 + 88, 168, 38);
+    title ("Grain", grainPanel);
+    row ({ &length, &repeats, &offset }, grainPanel, r1);
+    sub ("Playback", grainPanel);
+    row ({ &xfade, &window, &transient }, grainPanel, r2);
 
-    row ({ &density, &spray, &width },     816, r1, kw);
-    row ({ &feedback, &diffusion },       816 + kw / 2, r2, kw);
-    cap ("Cloud", 816, (float) py + 20, 324, juce::Justification::centred);
-    cap ("Space", 816, (float) r2 - 26, 324, juce::Justification::centred);
+    title ("Pitch & Chaos", pitchPanel);
+    row ({ &pitch, &randomize, &shuffle }, pitchPanel, r1);
+    sub ("Scale", pitchPanel);
+    const int px = (int) pitchPanel.getX() + 18, pInner = (int) pitchPanel.getWidth() - 36;
+    scale.setBounds (px, c2 + 22, pInner, 30);
+    cap ("Morph A / B", px + 4, c2 + 64, 200);
+    captureB.setBounds (px, c2 + 86, 56, 28);
+    swapAB.setBounds (px + 62, c2 + 86, 76, 28);
+    morph.setBounds (px + 146, c2 + 86, pInner - 146, 28);
 
-    row ({ &mix },    1184, r1, 110);
-    row ({ &output }, 1184, r2, 110);
-    cap ("Output", 1178, (float) py + 20, 122, juce::Justification::centred);
-    cap ("Level",  1178, (float) r2 - 26, 122, juce::Justification::centred);
+    title ("Cloud", cloudPanel);
+    row ({ &density, &spray, &width }, cloudPanel, r1);
+    sub ("Space", cloudPanel);
+    row ({ &feedback, &diffusion }, cloudPanel, r2);
 
-    // bottom panel with tabs
-    const int my = 878, mh = 254;
-    modPanel = { 20.0f, (float) my, (float) kW - 40.0f, (float) mh };
-    tabs.setBounds (40, my + 14, 600, 42);
-    const int y0 = my + 66;
+    title ("Output", outPanel);
+    mix.setBounds ((int) outPanel.getCentreX() - kw / 2, r1, kw, kh);
+    sub ("Level", outPanel);
+    output.setBounds ((int) outPanel.getCentreX() - kw / 2, r2, kw, kh);
+
+    // ---- bottom panel with tabs
+    const int my = py + ph + 8, mh = kH - 18 - my;
+    modPanel = { 24.0f, (float) my, (float) kW - 48.0f, (float) mh };
+    tabs.setBounds (44, my + 14, 480, 32);
+    const int y0 = my + 62, x0 = 44, x1 = kW - 44;
 
     // tab 0: classic modulators
     modDividers.clear();
-    int x = 44;
-    auto group = [&] (const juce::String& name, std::initializer_list<Knob*> knobs)
     {
-        captions.add ({ name, { (float) x, (float) y0, (float) (112 * (int) knobs.size()), 18.0f }, juce::Justification::centred, 0 });
-        row (knobs, x, y0 + 28, 112);
-        x += 112 * (int) knobs.size() + 30;
-        modDividers.add ((float) x - 15.0f);
-    };
-    group ("Length Mod", { &lenModDepth, &lenModRate });
-    group ("Pitch Mod",  { &pitchModDepth, &pitchModRate });
-    group ("Gate",       { &gateDepth, &gateRate });
-    group ("Filter",     { &cutoff, &resonance });
-    group ("Filter LFO", { &lfoDepth, &lfoRate });
-    modDividers.removeLast();
+        const int gw = (x1 - x0) / 5;
+        auto group = [&] (int i, const juce::String& name, Knob& a, Knob& b)
+        {
+            const int gx = x0 + i * gw;
+            captions.add ({ name, { (float) gx, (float) y0 + 24.0f, (float) gw, 16.0f }, juce::Justification::centred, 0 });
+            a.setBounds (gx + gw / 2 - 72, y0 + 56, kw, kh);
+            b.setBounds (gx + gw / 2 + 2, y0 + 56, kw, kh);
+            if (i > 0) modDividers.add ((float) gx);
+        };
+        group (0, "Length Mod", lenModDepth, lenModRate);
+        group (1, "Pitch Mod",  pitchModDepth, pitchModRate);
+        group (2, "Gate",       gateDepth, gateRate);
+        group (3, "Filter",     cutoff, resonance);
+        group (4, "Filter LFO", lfoDepth, lfoRate);
+    }
 
     // tab 1: matrix
     tiles.clear();
-    hg::ui::ModSource* sources[] = { &lfo1Src, &lfo2Src, &envSrc, &rndSrc };
-    Knob* rateKnobs[] = { &lfo1RateK, &lfo2RateK, nullptr, &rndRateK };
-    juce::ComboBox* shapes[] = { &lfo1Shape, &lfo2Shape, nullptr, nullptr };
-    for (int i = 0; i < 4; ++i)
     {
-        const int tx = 44 + i * 208;
-        tiles.add ({ (float) tx, (float) y0 - 4.0f, 196.0f, 178.0f });
-        sources[i]->setBounds (tx + 12, y0 + 2, 172, 66);
-        if (rateKnobs[i] != nullptr) rateKnobs[i]->setBounds (tx + 4, y0 + 70, 96, 104);
-        if (shapes[i] != nullptr)
+        hg::ui::ModSource* sources[] = { &lfo1Src, &lfo2Src, &envSrc, &rndSrc };
+        Knob* rateKnobs[] = { &lfo1RateK, &lfo2RateK, nullptr, &rndRateK };
+        juce::ComboBox* shapes[] = { &lfo1Shape, &lfo2Shape, nullptr, nullptr };
+        const int tw = 164, th = mh - 62 - 16;
+        for (int i = 0; i < 4; ++i)
         {
-            shapes[i]->setBounds (tx + 104, y0 + 118, 80, 30);
-            captions.add ({ "Shape", { (float) tx + 104.0f, (float) y0 + 94.0f, 80.0f, 18.0f }, juce::Justification::centred, 1 });
+            const int tx = x0 + i * (tw + 10);
+            tiles.add ({ (float) tx, (float) y0 - 4.0f, (float) tw, (float) th });
+            sources[i]->setBounds (tx + 12, y0, tw - 24, 62);
+            if (rateKnobs[i] != nullptr) rateKnobs[i]->setBounds (tx + 8, y0 + 68, kw, kh);
+            if (shapes[i] != nullptr)
+            {
+                shapes[i]->setBounds (tx + 84, y0 + 110, 70, 26);
+                captions.add ({ "Shape", { (float) tx + 84.0f, (float) y0 + 86.0f, 70.0f, 16.0f }, juce::Justification::centred, 1 });
+            }
         }
+        captions.add ({ "Follows input", { (float) x0 + 2 * (tw + 10), (float) y0 + 104.0f, (float) tw, 16.0f }, juce::Justification::centred, 1 });
+        const int sx = x0 + 4 * (tw + 10) + 8, sw = (x1 - sx - 10) / 2;
+        for (int i = 0; i < (int) slotRows.size(); ++i)
+            slotRows[(size_t) i]->setBounds (sx + (i % 2) * (sw + 10), y0 - 4 + (i / 2) * (th + 4) / 4, sw, (th + 4) / 4 - 6);
     }
-    captions.add ({ "Follows input", { (float) 44 + 2 * 208, (float) y0 + 112.0f, 196.0f, 18.0f }, juce::Justification::centred, 1 });
-    for (int i = 0; i < (int) slotRows.size(); ++i)
-        slotRows[(size_t) i]->setBounds (880 + (i % 2) * 202, y0 - 4 + (i / 2) * 46, 194, 40);
 
     // tab 2: sequencer + MIDI
-    auto seqRow = [&] (const juce::String& name, juce::Component& c, int yy, int w)
     {
-        captions.add ({ name, { 44.0f, (float) yy, 70.0f, 38.0f }, juce::Justification::centredLeft, 2 });
-        c.setBounds (114, yy, w, 38);
-    };
-    seqRow ("Seq",   seqOn,    y0 - 4, 90);
-    pLockBtn.setBounds (222, y0 - 2, 116, 34);
-    seqOn.setBounds (110, y0 - 6, 90, 44);
-    seqRow ("Rate",  seqRate,  y0 + 42, 230);
-    seqRow ("Steps", seqSteps, y0 + 88, 230);
-    seqRow ("MIDI",  midiMode, y0 + 134, 230);
-    stepGrid.setBounds (376, y0 - 4, kW - 44 - 376, 180);
+        auto seqRow = [&] (const juce::String& name, juce::Component& c, int yy, int w)
+        {
+            captions.add ({ name, { (float) x0, (float) yy + 8.0f, 64.0f, 16.0f }, juce::Justification::centredLeft, 2 });
+            c.setBounds (x0 + 64, yy, w, 32);
+        };
+        seqOn.setBounds (x0 + 64, y0 - 4, 60, 32);
+        captions.add ({ "Seq", { (float) x0, (float) y0 + 4.0f, 64.0f, 16.0f }, juce::Justification::centredLeft, 2 });
+        pLockBtn.setBounds (x0 + 136, y0 - 3, 96, 30);
+        seqRow ("Rate",  seqRate,  y0 + 40, 230);
+        seqRow ("Steps", seqSteps, y0 + 84, 230);
+        seqRow ("MIDI",  midiMode, y0 + 128, 230);
+        stepGrid.setBounds (x0 + 330, y0 - 4, x1 - x0 - 330, 172);
+    }
 
     // tab 3: FX
     for (int f = 0; f < (int) holdPads.size(); ++f)
-        holdPads[(size_t) f]->setBounds (44, y0 - 4 + f * 36, 70, 30);
-    fxGrid.setBounds (126, y0 - 4, 740, 5 * 36 - 6);
+        holdPads[(size_t) f]->setBounds (x0, y0 - 4 + f * 34, 64, 28);
+    fxGrid.setBounds (x0 + 76, y0 - 4, 720, 5 * 34 - 6);
+    fxKnobArea = { (float) x0 + 820.0f, (float) y0 - 4.0f, (float) (x1 - x0 - 820), 170.0f };
     for (size_t i = 0; i < fxKnobs.size(); ++i)
-        fxKnobs[i]->setBounds (900 + (int) (i % 3) * 124, y0 + 22, 120, 150);
+        fxKnobs[i]->setBounds ((int) fxKnobArea.getX() + 12 + (int) (i % 3) * 92, y0 + 44, kw + 12, kh);
 
     browser.setBounds (0, 0, kW, kH);
-    if (logo.isValid())
-    {
-        const float h = 66.0f, w = h * (float) logo.getWidth() / (float) logo.getHeight();
-        logoClick.setBounds (juce::Rectangle<float> ((float) kW - 40.0f - w, 30.0f, w, h).toNearestInt());
-    }
+    saveOverlay.setBounds (0, 0, kW, kH);
     if (credits != nullptr) credits->setBounds (0, 0, kW, kH);
 }
 
@@ -432,65 +473,43 @@ void HeisenBoxEditor::paintRoot (juce::Graphics& g)
 {
     g.fillAll (col::bg);
 
-    // title: heisen + BOX (orange), like outSIDer
-    {
-        auto f = font (Weight::Bold, 46.0f, 0.04f);
-        const juce::String a ("heisen"), b ("BOX");
-        const float wa = juce::GlyphArrangement::getStringWidth (f, a);
-        const float wb = juce::GlyphArrangement::getStringWidth (f, b);
-        g.setFont (f);
-        g.setColour (col::text);
-        g.drawText (a, juce::Rectangle<float> (40.0f, 30.0f, wa + 4.0f, 56.0f), juce::Justification::centredLeft, false);
-        g.setColour (col::accent);
-        g.drawText (b, juce::Rectangle<float> (40.0f + wa, 30.0f, wb + 4.0f, 56.0f), juce::Justification::centredLeft, false);
-
-        g.setColour (col::label);
-        drawSpaced (g, juce::String::fromUTF8 ("GRANULAR \xc2\xb7 BUFFER EFFECT"), { 44.0f, 84.0f, 360.0f, 20.0f },
-                    juce::Justification::centredLeft, font (Weight::SemiBold, 13.0f, 0.3f));
-    }
-
-    // logo (top right)
-    if (logo.isValid())
-    {
-        const float h = 66.0f;
-        const float w = h * (float) logo.getWidth() / (float) logo.getHeight();
-        const auto logoRect = juce::Rectangle<float> ((float) kW - 40.0f - w, 30.0f, w, h);
-        g.drawImage (logo, logoRect, juce::RectanglePlacement::stretchToFit);
-
-        // version next to the logo (#6): smaller and darker than the labels
-        g.setColour (col::dim);
-        drawSpaced (g, "v" + juce::String (JucePlugin_VersionString),
-                    { logoRect.getX() - 112.0f, logoRect.getBottom() - 16.0f, 100.0f, 16.0f },
-                    juce::Justification::bottomRight, font (Weight::SemiBold, 11.0f, 0.12f));
-    }
+    // header like outSIDer: product name with the version, subtitle below
+    drawProductName (g, { 42.0f, 22.0f, 280.0f, 38.0f }, 30.0f, juce::Justification::centredLeft);
+    g.setColour (col::dim.brighter (0.25f));
+    drawSpaced (g, juce::String::fromUTF8 ("GRANULAR \xc2\xb7 BUFFER EFFECT"), { 46.0f, 58.0f, 360.0f, 16.0f },
+                juce::Justification::centredLeft, font (Weight::SemiBold, 10.0f, 0.22f));
 
     drawPanel (g, topBar);
     for (auto r : { grainPanel, pitchPanel, cloudPanel, outPanel, modPanel })
         drawPanel (g, r);
+
     g.setColour (col::border);
     if (currentTab == 0)
         for (auto dx : modDividers)
-            g.drawVerticalLine ((int) dx, modPanel.getY() + 70.0f, modPanel.getBottom() - 20.0f);
+            g.drawVerticalLine ((int) dx, modPanel.getY() + 66.0f, modPanel.getBottom() - 20.0f);
     if (currentTab == 1)
     {
         for (auto t : tiles)
         {
-            g.setColour (juce::Colour (0xff101010));
+            g.setColour (col::well.withAlpha (0.8f));
             g.fillRoundedRectangle (t, 10.0f);
-            g.setColour (col::border);
-            g.drawRoundedRectangle (t, 10.0f, 1.0f);
+            g.setColour (col::pillBorder);
+            g.drawRoundedRectangle (t.reduced (0.5f), 10.0f, 1.0f);
         }
-        g.setColour (pLockMode ? juce::Colours::transparentBlack : col::dim);
-        drawSpaced (g, "DRAG A SOURCE ONTO ANY KNOB", { 880.0f, modPanel.getY() + 26.0f, 396.0f, 18.0f },
-                    juce::Justification::centredRight, font (Weight::SemiBold, 11.5f, 0.18f));
+        if (! pLockMode)
+        {
+            g.setColour (col::dim.brighter (0.3f));
+            drawSpaced (g, "DRAG A SOURCE ONTO ANY KNOB", { 700.0f, modPanel.getY() + 22.0f, 456.0f, 16.0f },
+                        juce::Justification::centredRight, captionFont());
+        }
     }
     if (currentTab == 3)
     {
         g.setColour (col::label);
-        drawSpaced (g, fx::names[selectedFx].toUpperCase(), { 900.0f, modPanel.getY() + 64.0f, 372.0f, 18.0f },
-                    juce::Justification::centred, font (Weight::SemiBold, 13.0f, 0.22f));
+        drawSpaced (g, fx::names[selectedFx].toUpperCase(), fxKnobArea.withHeight (16.0f).translated (0.0f, 12.0f),
+                    juce::Justification::centred, captionFont());
         g.setColour (col::border);
-        g.drawVerticalLine (884, modPanel.getY() + 70.0f, modPanel.getBottom() - 20.0f);
+        g.drawVerticalLine ((int) fxKnobArea.getX() - 12, modPanel.getY() + 66.0f, modPanel.getBottom() - 20.0f);
     }
     if (pLockMode)
     {
@@ -499,20 +518,19 @@ void HeisenBoxEditor::paintRoot (juce::Graphics& g)
         const juce::String hint = st >= 0 ? "P-LOCK STEP " + juce::String (st + 1) + dot + "TURN AN ORANGE-RINGED KNOB"
                                           : "P-LOCK" + dot + "CLICK A TRIG STEP IN THE SEQUENCER";
         g.setColour (col::accent);
-        drawSpaced (g, hint, { 560.0f, modPanel.getY() + 26.0f, 716.0f, 18.0f },
-                    juce::Justification::centredRight, font (Weight::SemiBold, 11.5f, 0.18f));
+        drawSpaced (g, hint, { 540.0f, modPanel.getY() + 22.0f, 616.0f, 16.0f }, juce::Justification::centredRight, captionFont());
     }
     if (currentTab == 2 && proc.isMidiActive())
     {
         g.setColour (col::accent);
-        g.fillEllipse (352.0f, (float) midiMode.getBounds().getCentreY() - 4.0f, 8.0f, 8.0f);
+        g.fillEllipse ((float) midiMode.getRight() + 10.0f, (float) midiMode.getBounds().getCentreY() - 4.0f, 8.0f, 8.0f);
     }
 
     for (auto& c : captions)
     {
         if (c.tab >= 0 && c.tab != currentTab) continue;
         g.setColour (col::label);
-        drawSpaced (g, c.text.toUpperCase(), c.r, c.j, font (Weight::SemiBold, 13.0f, 0.22f));
+        drawSpaced (g, c.text.toUpperCase(), c.r, c.j, captionFont());
     }
 }
 
@@ -525,28 +543,6 @@ void HeisenBoxEditor::openBrowser()
 
 void HeisenBoxEditor::openSaveDialog()
 {
-    saveWindow = std::make_unique<juce::AlertWindow> ("SAVE PRESET", "Name and category for the user preset.",
-                                                      juce::MessageBoxIconType::NoIcon, this);
-    saveWindow->setLookAndFeel (&laf);
-    saveWindow->addTextEditor ("name", proc.presets.isCurrentUser() ? proc.presets.getCurrentName() : juce::String(), "Name");
-    saveWindow->addComboBox ("category", PresetManager::categories(), "Category");
-    if (auto* cb = saveWindow->getComboBoxComponent ("category"))
-    {
-        const int idx = PresetManager::categories().indexOf (proc.presets.getCurrentCategory());
-        cb->setSelectedItemIndex (juce::jmax (0, idx), juce::dontSendNotification);
-    }
-    saveWindow->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    saveWindow->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-
-    saveWindow->enterModalState (true, juce::ModalCallbackFunction::create ([this] (int result)
-    {
-        if (result == 1 && saveWindow != nullptr)
-        {
-            auto name = saveWindow->getTextEditorContents ("name").trim();
-            auto cat  = saveWindow->getComboBoxComponent ("category")->getText();
-            if (name.isNotEmpty())
-                proc.presets.saveUser (name, cat);
-        }
-        saveWindow.reset();
-    }), false);
+    saveOverlay.open (proc.presets.isCurrentUser() ? proc.presets.getCurrentName() : juce::String(),
+                      proc.presets.getCurrentCategory());
 }

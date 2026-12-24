@@ -981,11 +981,35 @@ int main (int argc, char** argv)
 
         if (argc > 2 && String (argv[2]) == "--browser")
         {
-            auto* browser = dynamic_cast<hg::ui::PresetBrowser*> (ed->getChildComponent (0)->getChildComponent (ed->getChildComponent (0)->getNumChildComponents() - 1));
+            hg::ui::PresetBrowser* browser = nullptr;
+            std::function<void (Component*)> findBrowser = [&] (Component* c)
+            {
+                if (auto* x = dynamic_cast<hg::ui::PresetBrowser*> (c)) browser = x;
+                for (auto* ch : c->getChildren()) findBrowser (ch);
+            };
+            findBrowser (ed.get());
             if (browser != nullptr) { browser->refresh(); browser->setVisible (true); }
             auto img2 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
             auto f2 = outDir.getChildFile ("browser.png"); f2.deleteFile();
             if (auto os = f2.createOutputStream()) png.writeImageToStream (img2, *os);
+            if (browser != nullptr) browser->setVisible (false);
+
+            // save dialog (snapshot only - nothing is written)
+            hg::ui::SavePresetOverlay* save = nullptr;
+            std::function<void (Component*)> findSave = [&] (Component* c)
+            {
+                if (auto* x = dynamic_cast<hg::ui::SavePresetOverlay*> (c)) save = x;
+                for (auto* ch : c->getChildren()) findSave (ch);
+            };
+            findSave (ed.get());
+            if (save != nullptr)
+            {
+                save->open ("My Cloud", "Cloud");
+                auto img3 = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                auto f3 = outDir.getChildFile ("save.png"); f3.deleteFile();
+                if (auto os = f3.createOutputStream()) png.writeImageToStream (img3, *os);
+                save->close();
+            }
         }
         // window size is remembered (per instance via the state, and as default for new instances)
         {

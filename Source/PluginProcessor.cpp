@@ -1237,6 +1237,15 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     }
 
     for (int c = 2; c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, n);
+
+    // oscilloscope in the header: keep the last output samples (read by the editor)
+    {
+        int w = scopeWrite.load (std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i)
+            scopeRing[(size_t) ((w + i) & (kScopeSize - 1))] = chR ? 0.5f * (chL[i] + chR[i]) : chL[i];
+        scopeWrite.store ((w + n) & (kScopeSize - 1), std::memory_order_release);
+    }
+
     engine.publishDisplayState (gs.window);
     for (int f = 0; f < (int) NumFx; ++f) fxDisplay[(size_t) f].store (fxChain.getAmount (f));
     midiActive.store (heldCount > 0);
@@ -1335,3 +1344,12 @@ void HeisenBoxProcessor::setStateInformation (const void* data, int size)
 juce::AudioProcessorEditor* HeisenBoxProcessor::createEditor() { return new HeisenBoxEditor (*this); }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new HeisenBoxProcessor(); }
+
+int HeisenBoxProcessor::readScope (float* dest, int maxSamples) const
+{
+    const int count = juce::jmin (maxSamples, kScopeSize / 2);
+    const int end = scopeWrite.load (std::memory_order_acquire);
+    for (int i = 0; i < count; ++i)
+        dest[i] = scopeRing[(size_t) ((end - count + i) & (kScopeSize - 1))];
+    return count;
+}
