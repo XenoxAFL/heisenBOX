@@ -1296,6 +1296,130 @@ void StepGrid::mouseDown (const juce::MouseEvent& e)
 void StepGrid::mouseDrag (const juce::MouseEvent& e) { if (dragLane >= 0) edit (e.position, false); }
 
 //==============================================================================
+namespace
+{
+    constexpr float kFxLabelW = 96.0f, kFxRowH = 30.0f, kFxGap = 6.0f;
+}
+
+FxGrid::FxGrid (HeisenBoxProcessor& p) : proc (p) { startTimerHz (25); }
+
+juce::Rectangle<float> FxGrid::cell (int f, int step) const
+{
+    const float w = ((float) getWidth() - kFxLabelW) / (float) HeisenBoxProcessor::kSteps;
+    const float groupGap = (step % 4 == 0 && step > 0) ? 4.0f : 1.5f;
+    return { kFxLabelW + w * (float) step + groupGap, (float) f * (kFxRowH + kFxGap), w - groupGap - 1.5f, kFxRowH };
+}
+
+int FxGrid::rowAt (float y) const
+{
+    const int r = (int) (y / (kFxRowH + kFxGap));
+    return juce::isPositiveAndBelow (r, (int) hg::NumFx) ? r : -1;
+}
+
+void FxGrid::paint (juce::Graphics& g)
+{
+    const int numSteps = 4 * (1 + (int) proc.apvts.getRawParameterValue (pid::seqSteps)->load());
+    const int current = proc.getFxCurrentStep();
+
+    for (int f = 0; f < (int) hg::NumFx; ++f)
+    {
+        const float y = (float) f * (kFxRowH + kFxGap);
+        const bool sel = f == selectedFx;
+        auto label = juce::Rectangle<float> (0.0f, y, kFxLabelW - 10.0f, kFxRowH);
+        if (sel)
+        {
+            g.setColour (col::segSel);
+            g.fillRoundedRectangle (label, kFxRowH * 0.5f);
+        }
+        g.setColour (sel ? col::accent : col::label.brighter (0.3f));
+        drawSpaced (g, fx::names[f].toUpperCase(), label.reduced (12.0f, 0.0f), juce::Justification::centredLeft,
+                    font (Weight::Bold, 12.0f, 0.16f));
+
+        // activity meter next to the name
+        const float amt = juce::jlimit (0.0f, 1.0f, proc.getFxAmount (f));
+        if (amt > 0.01f)
+        {
+            g.setColour (col::accent.withAlpha (0.25f + 0.75f * amt));
+            g.fillEllipse (label.getRight() - 14.0f, label.getCentreY() - 3.0f, 6.0f, 6.0f);
+        }
+
+        for (int st = 0; st < HeisenBoxProcessor::kSteps; ++st)
+        {
+            auto c = cell (f, st);
+            const float alpha = st < numSteps ? 1.0f : 0.3f;
+            const bool isCurrent = st == current;
+            g.setColour ((isCurrent ? juce::Colour (0xff242424) : col::segBg).withMultipliedAlpha (alpha));
+            g.fillRoundedRectangle (c, 5.0f);
+            const int v = proc.getFx (f, st);
+            if (v > 0)
+            {
+                auto inner = c.reduced (3.0f);
+                if (v == 1) inner = inner.withTop (inner.getCentreY());           // half
+                g.setColour (col::accent.withMultipliedAlpha (alpha * (sel ? 1.0f : 0.8f)));
+                g.fillRoundedRectangle (inner, 3.0f);
+            }
+            if (isCurrent)
+            {
+                g.setColour (col::text.withAlpha (0.55f));
+                g.drawRoundedRectangle (c.reduced (0.5f), 5.0f, 1.0f);
+            }
+        }
+    }
+}
+
+void FxGrid::mouseDown (const juce::MouseEvent& e)
+{
+    const int r = rowAt (e.position.y);
+    dragRow = -1;
+    if (r < 0) return;
+    if (e.position.x < kFxLabelW)
+    {
+        selectedFx = r;
+        if (onSelectFx) onSelectFx (r);
+        repaint();
+        return;
+    }
+    const float w = ((float) getWidth() - kFxLabelW) / (float) HeisenBoxProcessor::kSteps;
+    const int st = juce::jlimit (0, HeisenBoxProcessor::kSteps - 1, (int) ((e.position.x - kFxLabelW) / w));
+    paintValue = (proc.getFx (r, st) + 1) % 3;                            // off -> half -> full -> off
+    dragRow = r;
+    proc.setFx (r, st, paintValue);
+    if (selectedFx != r) { selectedFx = r; if (onSelectFx) onSelectFx (r); }
+    repaint();
+}
+
+void FxGrid::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragRow < 0 || e.position.x < kFxLabelW) return;
+    const float w = ((float) getWidth() - kFxLabelW) / (float) HeisenBoxProcessor::kSteps;
+    const int st = juce::jlimit (0, HeisenBoxProcessor::kSteps - 1, (int) ((e.position.x - kFxLabelW) / w));
+    if (proc.getFx (dragRow, st) != paintValue) { proc.setFx (dragRow, st, paintValue); repaint(); }
+}
+
+//==============================================================================
+HoldPad::HoldPad (HeisenBoxProcessor& p, int f) : proc (p), fx (f)
+{
+    setTooltip ("Hold: " + fx::names[f] + " at full strength while pressed");
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    startTimerHz (25);
+}
+
+void HoldPad::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    const bool held = proc.isFxHeld (fx);
+    g.setColour (held ? col::accent : col::segBg);
+    g.fillRoundedRectangle (r, 7.0f);
+    g.setColour (held ? col::accent : col::track);
+    g.drawRoundedRectangle (r, 7.0f, 1.2f);
+    g.setColour (held ? juce::Colour (0xff0a0a0a) : col::label);
+    drawSpaced (g, "HOLD", r, juce::Justification::centred, font (Weight::Bold, 11.0f, 0.2f));
+}
+
+void HoldPad::mouseDown (const juce::MouseEvent&) { proc.setFxHold (fx, true); repaint(); }
+void HoldPad::mouseUp (const juce::MouseEvent&)   { proc.setFxHold (fx, false); repaint(); }
+
+//==============================================================================
 CreditsOverlay::CreditsOverlay (juce::Image img) : logo (std::move (img))
 {
     for (auto* l : { &website, &github })

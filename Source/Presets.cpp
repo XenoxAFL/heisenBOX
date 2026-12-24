@@ -206,6 +206,7 @@ void PresetManager::loadFactory (int index)
     for (auto& [id, value] : fp.values)
         if (auto* p = apvts.getParameter (id))
             p->setValueNotifyingHost (p->convertTo0to1 (value));
+    apvts.state.setProperty ("fx", juce::String(), nullptr);                            // factory presets start dry
     if (fp.seq != nullptr)
     {
         apvts.state.setProperty ("seq", fp.seq, nullptr);
@@ -245,6 +246,7 @@ void PresetManager::applyPresetXml (const juce::XmlElement& presetXml)
                 rp->setValueNotifyingHost (rp->convertTo0to1 ((float) child["value"]));
         }
     }
+    apvts.state.setProperty ("fx", tree.getProperty ("fx", juce::String()), nullptr);   // no FX grid -> dry
     if (tree.hasProperty ("seq"))
     {
         apvts.state.setProperty ("seq", tree["seq"], nullptr);

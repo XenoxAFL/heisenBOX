@@ -30,7 +30,10 @@ HeisenBoxProcessor::HeisenBoxProcessor()
     raw.shape = get (pid::shape);         raw.scale = get (pid::scale);         raw.feedback = get (pid::feedback);
     raw.diffusion = get (pid::diffusion); raw.transient = get (pid::transient);
     raw.seqOn = get (pid::seqOn);         raw.seqRate = get (pid::seqRate);     raw.seqSteps = get (pid::seqSteps);
-    raw.midiMode = get (pid::midiMode);   raw.freezeQuant = get (pid::freezeQuant);
+    raw.midiMode = get (pid::midiMode);
+    for (size_t f = 0; f < hg::NumFx; ++f)
+        for (size_t k = 0; k < 3; ++k)
+            fxRaw[f][k] = get (fx::paramIds[f][k]);   raw.freezeQuant = get (pid::freezeQuant);
 
     syncFlag->store (raw.sync->load() > 0.5f);
 
@@ -67,8 +70,12 @@ HeisenBoxProcessor::HeisenBoxProcessor()
     for (int st : defaultTrig) seq[Trig][(size_t) st].store (1);
     for (auto& step : plocks)
         for (auto& v : step) v.store (std::numeric_limits<float>::quiet_NaN());
+    for (auto& row : fxGrid)
+        for (auto& v : row) v.store (0);
+    for (auto& d : fxDisplay) d.store (0.0f);
     seqToState();
-    presets.onStateLoaded = [this] { seqFromState(); };
+    fxToState();
+    presets.onStateLoaded = [this] { seqFromState(); fxFromState(); };
     apvts.state.addListener (this);
 }
 
@@ -225,6 +232,39 @@ void HeisenBoxProcessor::setStep (int step, int lane, int value)
     seqToState();
 }
 
+void HeisenBoxProcessor::setFx (int f, int step, int value)
+{
+    if (! juce::isPositiveAndBelow (f, (int) hg::NumFx) || ! juce::isPositiveAndBelow (step, kSteps)) return;
+    fxGrid[(size_t) f][(size_t) step].store (juce::jlimit (0, 2, value));
+    fxToState();
+}
+
+void HeisenBoxProcessor::fxToState (juce::UndoManager* um)
+{
+    juce::StringArray rows;
+    bool any = false;
+    for (auto& row : fxGrid)
+    {
+        juce::String r;
+        for (auto& v : row) { r << v.load(); any |= v.load() != 0; }
+        rows.add (r);
+    }
+    apvts.state.setProperty ("fx", any ? rows.joinIntoString (";") : juce::String(), um);
+}
+
+void HeisenBoxProcessor::fxFromState()
+{
+    juce::StringArray rows;
+    rows.addTokens (apvts.state.getProperty ("fx").toString(), ";", {});
+    for (int f = 0; f < (int) hg::NumFx; ++f)
+        for (int st = 0; st < kSteps; ++st)
+        {
+            const auto& row = rows[f];
+            const int v = st < row.length() ? (int) (row[st] - '0') : 0;
+            fxGrid[(size_t) f][(size_t) st].store (juce::jlimit (0, 2, v));
+        }
+}
+
 void HeisenBoxProcessor::seqToState (juce::UndoManager* um)
 {
     juce::StringArray steps;
@@ -281,6 +321,8 @@ void HeisenBoxProcessor::valueTreePropertyChanged (juce::ValueTree& tree, const 
     // keeps the pattern in sync when the "seq" property changes outside setStep (undo/redo of a dice roll)
     if ((prop == juce::Identifier ("seq") || prop == juce::Identifier ("plocks")) && tree == apvts.state)
         seqFromState();
+    if (prop == juce::Identifier ("fx") && tree == apvts.state)
+        fxFromState();
 }
 
 void HeisenBoxProcessor::seqFromState()
@@ -508,10 +550,46 @@ void HeisenBoxProcessor::randomise()
             for (auto& v : step) v.store (std::numeric_limits<float>::quiet_NaN());
     }
 
+    // ---- FX section (optional)
+    if (getDiceInclude (DiceFx))
+    {
+        set (pid::fxDlyTime, pick ({ 1.0f, 3.0f, 4.0f, 5.0f, 5.0f, 6.0f, 7.0f }));
+        set (pid::fxDlyFb,   range (20.0f, 75.0f));
+        set (pid::fxDlyMix,  range (25.0f, 60.0f));
+        set (pid::fxRevSize, range (30.0f, 100.0f));
+        set (pid::fxRevTone, range (20.0f, 80.0f));
+        set (pid::fxRevMix,  range (25.0f, 60.0f));
+        set (pid::fxCrBits,  (float) juce::roundToInt (range (3.0f, 10.0f)));
+        set (pid::fxCrRate,  range (0.0f, 80.0f));
+        set (pid::fxCrMix,   range (60.0f, 100.0f));
+        set (pid::fxDrAmt,   range (25.0f, 90.0f));
+        set (pid::fxDrTone,  range (25.0f, 85.0f));
+        set (pid::fxDrMix,   range (60.0f, 100.0f));
+        set (pid::fxChRate,  range (0.1f, 3.0f, 2.0f));
+        set (pid::fxChDepth, range (30.0f, 100.0f));
+        set (pid::fxChMix,   range (60.0f, 100.0f));
+
+        int cells = 0;
+        for (size_t f = 0; f < NumFx; ++f)
+        {
+            const float density = pick ({ 0.0f, 0.0f, 0.08f, 0.12f, 0.2f });
+            for (size_t st = 0; st < (size_t) kSteps; ++st)
+            {
+                const int v = chance (density) ? (chance (0.5f) ? 1 : 2) : 0;
+                fxGrid[f][st].store (v);
+                cells += v != 0;
+            }
+        }
+        for (int k = 0; cells < 2 && k < 4; ++k, ++cells)                 // at least two moments
+            fxGrid[(size_t) rnd.nextInt ((int) NumFx)][(size_t) (3 + 4 * k)].store (2);
+    }
+
     // flush the parameter changes into the state now, so that they land in the same undo step
     apvts.copyState();
     if (getDiceInclude (DiceSeq))
         seqToState (&undoManager);
+    if (getDiceInclude (DiceFx))
+        fxToState (&undoManager);
 
     undoManager.beginNewTransaction();
     presets.setCurrent ("Dice", "OTHER", false, -1);
@@ -666,6 +744,38 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeisenBoxProcessor::createLa
     for (auto& d : mod::seqRates) seqRateNames.add (d.name);
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::seqRate, v }, "Seq Rate", seqRateNames, 1));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::seqSteps, v }, "Seq Steps", StringArray { "4", "8", "12", "16" }, 3));
+    // ---- FX section
+    {
+        StringArray delayNames;
+        for (auto& d : fx::delayDivs) delayNames.add (d.name);
+        layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::fxDlyTime, v }, "Delay Time", delayNames, 5));
+        auto pctParam = [&] (const char* id, const char* name, float def, float maxV = 100.0f)
+        {
+            layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id, v }, name,
+                NormalisableRange<float> (0.0f, maxV, 0.1f), def, pctAttr));
+        };
+        pctParam (pid::fxDlyFb, "Delay Feedback", 45.0f, 95.0f);
+        pctParam (pid::fxDlyMix, "Delay Mix", 35.0f);
+        pctParam (pid::fxRevSize, "Reverb Size", 60.0f);
+        pctParam (pid::fxRevTone, "Reverb Tone", 50.0f);
+        pctParam (pid::fxRevMix, "Reverb Mix", 35.0f);
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::fxCrBits, v }, "Crush Bits",
+            NormalisableRange<float> (1.0f, 16.0f, 1.0f), 6.0f,
+            AudioParameterFloatAttributes().withLabel ("bit").withStringFromValueFunction ([] (float x, int)
+            { return String (roundToInt (x)) + " bit"; })));
+        pctParam (pid::fxCrRate, "Crush Rate", 40.0f);
+        pctParam (pid::fxCrMix, "Crush Mix", 100.0f);
+        pctParam (pid::fxDrAmt, "Drive Amount", 50.0f);
+        pctParam (pid::fxDrTone, "Drive Tone", 50.0f);
+        pctParam (pid::fxDrMix, "Drive Mix", 100.0f);
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::fxChRate, v }, "Chorus Rate",
+            NormalisableRange<float> (0.05f, 5.0f, 0.0f, 0.4f), 0.6f,
+            AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction ([] (float x, int)
+            { return String (x, x < 1.0f ? 2 : 1) + " Hz"; })));
+        pctParam (pid::fxChDepth, "Chorus Depth", 60.0f);
+        pctParam (pid::fxChMix, "Chorus Mix", 100.0f);
+    }
+
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::freezeQuant, v }, "Freeze Quantize",
         StringArray { "Off", "Beat", "Bar" }, 0));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { pid::midiMode, v }, "MIDI Mode",
@@ -690,6 +800,8 @@ void HeisenBoxProcessor::prepareToPlay (double sr, int)
 {
     sampleRate = sr;
     engine.prepare (sr);
+    fxChain.prepare (sr);
+    lastClockIndex = std::numeric_limits<juce::int64>::min();
     for (auto& s : svf) s = {};
     mixSmooth.reset (sr, 0.03);   mixSmooth.setCurrentAndTargetValue (raw.mix->load() * 0.01f);
     outSmooth.reset (sr, 0.03);   outSmooth.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (raw.output->load()));
@@ -873,6 +985,38 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
     };
     rebuild();
 
+    // ---- FX section: settings for this block, targets per step / hold pad
+    FxSettings fxs;
+    fxs.delaySamples  = (float) (fx::delayDivs[(size_t) juce::jlimit (0, (int) fx::delayDivs.size() - 1, (int) P (fxRaw[FxDelay][0]))].beats
+                                 * samplesPerBeat);
+    fxs.delayFeedback = P (fxRaw[FxDelay][1]) * 0.01f;
+    fxs.reverbSize    = P (fxRaw[FxReverb][0]) * 0.01f;
+    fxs.reverbTone    = P (fxRaw[FxReverb][1]) * 0.01f;
+    fxs.crushBits     = P (fxRaw[FxCrush][0]);
+    fxs.crushRate     = P (fxRaw[FxCrush][1]) * 0.01f;
+    fxs.driveAmount   = P (fxRaw[FxDrive][0]) * 0.01f;
+    fxs.driveTone     = P (fxRaw[FxDrive][1]) * 0.01f;
+    fxs.chorusRateHz  = P (fxRaw[FxChorus][0]);
+    fxs.chorusDepth   = P (fxRaw[FxChorus][1]) * 0.01f;
+    std::array<float, NumFx> fxMix {};
+    for (size_t f = 0; f < NumFx; ++f) fxMix[f] = P (fxRaw[f][2]) * 0.01f;
+    const int holdMask = fxHold.load();
+    int fxStep = lastClockIndex == std::numeric_limits<juce::int64>::min()
+                     ? -1 : (int) (((lastClockIndex % numSteps) + numSteps) % numSteps);
+    std::array<float, NumFx> fxTargets {};
+    auto updateFxTargets = [&]
+    {
+        for (size_t f = 0; f < NumFx; ++f)
+        {
+            const int cell = fxStep >= 0 ? fxGrid[f][(size_t) fxStep].load() : 0;
+            float level = cell == 2 ? 1.0f : cell == 1 ? 0.5f : 0.0f;
+            if ((holdMask >> f) & 1) level = 1.0f;                     // hold pad = full strength
+            fxTargets[f] = level * fxMix[f];
+        }
+        fxCurrent.store (fxStep);
+    };
+    updateFxTargets();
+
     auto midiIt = midiMessages.cbegin();
     const auto midiEnd = midiMessages.cend();
 
@@ -949,17 +1093,25 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
             }
         }
 
+        // ---- step clock (shared by the step sequencer and the FX grid)
+        juce::int64 idx;
+        if (playing && hasPpq)
+            idx = (juce::int64) std::floor ((ppq + (double) i * beatsPerSample) / stepBeats + 1e-9);
+        else
+        {
+            seqFreePos += beatsPerSample / stepBeats;
+            idx = (juce::int64) std::floor (seqFreePos);
+        }
+        if (idx != lastClockIndex)
+        {
+            lastClockIndex = idx;
+            fxStep = (int) (((idx % numSteps) + numSteps) % numSteps);
+            updateFxTargets();
+        }
+
         // ---- step sequencer
         if (seqOn)
         {
-            juce::int64 idx;
-            if (playing && hasPpq)
-                idx = (juce::int64) std::floor ((ppq + (double) i * beatsPerSample) / stepBeats + 1e-9);
-            else
-            {
-                seqFreePos += beatsPerSample / stepBeats;
-                idx = (juce::int64) std::floor (seqFreePos);
-            }
             if (idx != lastSeqIndex)
             {
                 lastSeqIndex = idx;
@@ -1073,8 +1225,11 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
         const float m = mixSmooth.getNextValue() * seqWet * midiGate;
         const float o = outSmooth.getNextValue();
-        const float outL = (inL * (1.0f - m) + wl * m) * o;
-        const float outR = (inR * (1.0f - m) + wr * m) * o;
+        float mixL = inL * (1.0f - m) + wl * m;
+        float mixR = inR * (1.0f - m) + wr * m;
+        fxChain.process (mixL, mixR, fxTargets, fxs);                  // FX on the mixed signal (spectacular moments)
+        const float outL = mixL * o;
+        const float outR = mixR * o;
 
         if (chR) { chL[i] = outL; chR[i] = outR; }
         else     { chL[i] = 0.5f * (outL + outR); }
@@ -1082,6 +1237,7 @@ void HeisenBoxProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
 
     for (int c = 2; c < buffer.getNumChannels(); ++c) buffer.clear (c, 0, n);
     engine.publishDisplayState (gs.window);
+    for (int f = 0; f < (int) NumFx; ++f) fxDisplay[(size_t) f].store (fxChain.getAmount (f));
     midiActive.store (heldCount > 0);
 
     // beat grid for the buffer view (the ppq of the newest recorded sample)
@@ -1169,6 +1325,7 @@ void HeisenBoxProcessor::setStateInformation (const void* data, int size)
                 hasB.store (true);
             }
             seqFromState();
+            fxFromState();
             undoManager.clearUndoHistory();
         }
     }

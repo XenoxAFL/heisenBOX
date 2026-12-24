@@ -65,13 +65,13 @@ private:
     // undo / redo / dice
     hg::ui::IconButton undoBtn { hg::ui::IconButton::Icon::Undo }, redoBtn { hg::ui::IconButton::Icon::Redo },
                        diceBtn { hg::ui::IconButton::Icon::Dice };
-    hg::ui::PillButton diceMtx { "MTX" }, diceSeq { "SEQ" };
+    hg::ui::PillButton diceMtx { "MTX" }, diceSeq { "SEQ" }, diceFx { "FX" };
     std::unique_ptr<hg::ui::Segmented> freezeQuant;
 
     // bottom tabs: Modulation | Matrix | Sequencer
     hg::ui::Segmented tabs;
     int currentTab = 0;
-    juce::Array<juce::Component*> tabComponents[3];
+    juce::Array<juce::Component*> tabComponents[4];
 
     // matrix
     hg::ui::ModSource lfo1Src, lfo2Src, envSrc, rndSrc;
@@ -86,6 +86,13 @@ private:
     hg::ui::Segmented seqRate, seqSteps, midiMode;
     hg::ui::StepGrid stepGrid;
     hg::ui::PillButton pLockBtn { "P-LOCK" };
+
+    // FX tab (#7)
+    hg::ui::FxGrid fxGrid;
+    std::vector<std::unique_ptr<hg::ui::HoldPad>> holdPads;
+    std::vector<std::unique_ptr<hg::ui::Knob>> fxKnobs;          // 5 effects x 3 knobs
+    int selectedFx = 0;
+    void selectFx (int);
     bool pLockMode = false, lastPLockMode = false;
     int lastLockStep = -1;
     juce::Array<hg::ui::Knob*> lockKnobs;
