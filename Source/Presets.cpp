@@ -138,13 +138,30 @@ const juce::StringArray& PresetManager::categories()
     return c;
 }
 
+juce::File PresetManager::userDataFolder()
+{
+    auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    base = base.getChildFile ("Application Support");
+   #endif
+    const auto folder = base.getChildFile (JucePlugin_Manufacturer).getChildFile (JucePlugin_Name);
+
+    // the company was renamed from "Particular Sound" to "Particular-Sound": keep the user's presets
+    // and settings by copying the old folder once (the old one stays untouched as a backup)
+    static const bool migrated = migrateFolder (base.getChildFile ("Particular Sound").getChildFile (JucePlugin_Name), folder);
+    juce::ignoreUnused (migrated);
+    return folder;
+}
+
+bool PresetManager::migrateFolder (const juce::File& oldFolder, const juce::File& newFolder)
+{
+    if (newFolder.exists() || ! oldFolder.isDirectory() || oldFolder == newFolder) return false;
+    return newFolder.getParentDirectory().createDirectory() && oldFolder.copyDirectoryTo (newFolder);
+}
+
 juce::File PresetManager::userPresetFolder()
 {
-    auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
-   #if JUCE_MAC
-    dir = dir.getChildFile ("Application Support");
-   #endif
-    return dir.getChildFile ("Particular Sound").getChildFile (JucePlugin_Name).getChildFile ("Presets");
+    return userDataFolder().getChildFile ("Presets");
 }
 
 int PresetManager::getNumFactory() const { return (int) (factory().size() + embedded.size()); }
