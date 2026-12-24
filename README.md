@@ -7,6 +7,8 @@ An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a sim
 
 <img width="1023" height="884" alt="Bildschirmfoto 2026-12-12 um 22 48 16" src="https://github.com/user-attachments/assets/d50dea1c-bb3c-4481-b994-e35c4d1075df" />
 
+**Download:** ready-to-use packages for macOS and Windows are on the [Releases page](https://github.com/XenoxAFL/heisenBOX/releases/latest).
+
 If you like my work, buy me a coffee: https://buymeacoffee.com/xenox_particularsound
 
 ## Features
@@ -61,32 +63,59 @@ Double-click a control to reset it to its default. MIDI learn works through your
 
 **Adding factory presets:** every `.hgpreset` file in the repository's `Presets/` folder is embedded into the plugin at build time and shows up as a factory preset (category taken from the file). To add one, save it as a user preset in the plugin and copy the file from the user preset folder above into `Presets/`.
 
-## Building
+## Building on macOS
 
-Requirements: CMake ≥ 3.22, Xcode (macOS) or Visual Studio 2022 or newer (Windows). JUCE 8 and clap-juce-extensions are fetched automatically.
+Requirements: Xcode (run it once after installing) and CMake (`brew install cmake`, or the CMake app from cmake.org).
 
 ```bash
-# macOS (universal binary)
-cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-cmake --build build --config Release
+cd heisenBOX
+cmake -B ~/Builds/heisenBOX -G Xcode -DCMAKE_OSX_ARCHITECTURES=arm64
+cmake --build ~/Builds/heisenBOX --config Release
+```
 
-# Windows (uses the installed Visual Studio)
-cmake -S . -B build -A x64
+CMake downloads JUCE and the CLAP extensions on the first run, so you need an internet connection. Use a build folder outside iCloud-synced folders such as Documents or Desktop. For a universal binary (Apple Silicon and Intel), leave out `-DCMAKE_OSX_ARCHITECTURES=arm64`.
+
+When the build finishes, AU and VST3 are copied into `~/Library/Audio/Plug-Ins/` automatically. To install CLAP, copy it by hand:
+
+```bash
+mkdir -p ~/Library/Audio/Plug-Ins/CLAP
+cp -R ~/Builds/heisenBOX/HeisenBox_artefacts/Release/CLAP/heisenBOX.clap ~/Library/Audio/Plug-Ins/CLAP/
+```
+
+**Troubleshooting**
+
+- *CMake reports "No CMAKE_C_COMPILER could be found" or Xcode plug-in errors:* run `sudo xcodebuild -runFirstLaunch`, then delete the build folder and try again.
+- *`cmake: command not found` although the CMake app is installed:* run `echo 'export PATH="/Applications/CMake.app/Contents/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc`
+- *Logic doesn't show the plugin:* restart Logic, or validate it by hand with `auval -v aumf Hbox PtSd`.
+- *Logic still shows an old name or version:* macOS caches Audio Units by version number. Quit Logic, run `killall -9 AudioComponentRegistrar` in Terminal and start Logic again. If that is not enough, also delete `~/Library/Caches/AudioUnitCache` and use *Plug-in Manager → Reset & Rescan Selection*.
+- *macOS blocks the unsigned plugin:* `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/heisenBOX.component`
+
+## Building on Windows
+
+Requirements: Visual Studio 2022 or newer with "Desktop development with C++", and CMake.
+
+```bash
+cmake -B build -A x64
 cmake --build build --config Release
 ```
 
-The plugins end up in `build/HeisenBox_artefacts/Release/` (VST3, AU, CLAP, Standalone).
+VST3 is copied into `C:\Program Files\Common Files\VST3\` after the build (this needs a terminal started as administrator; otherwise add `-DHG_COPY_AFTER_BUILD=OFF` and copy it by hand from `build/HeisenBox_artefacts/Release/`).
 
-**Installing**
-- macOS: `heisenBOX.vst3` → `~/Library/Audio/Plug-Ins/VST3/`, `heisenBOX.component` → `~/Library/Audio/Plug-Ins/Components/`, `heisenBOX.clap` → `~/Library/Audio/Plug-Ins/CLAP/`
-- Windows: `heisenBOX.vst3` → `C:\Program Files\Common Files\VST3\`, `heisenBOX.clap` → `C:\Program Files\Common Files\CLAP\`
+## Release packages (GitHub Actions)
 
-**Prebuilt binaries:** every push runs `.github/workflows/build.yml`, which builds macOS and Windows versions, validates them with pluginval (strictness 10) and offers them under *Actions → latest run → Artifacts*. The macOS builds are only ad-hoc signed, so macOS may warn on first launch (right-click → Open). Distributing them to others requires an Apple Developer ID and notarization.
+The repository contains a workflow (`.github/workflows/build.yml`) that builds heisenBOX on GitHub's own machines whenever you push to GitHub:
+
+- **macOS:** AU, VST3, CLAP and Standalone as a universal binary (Apple Silicon and Intel)
+- **Windows:** VST3, CLAP and Standalone (64 bit)
+
+Every build is validated with pluginval (strictness 10). After a push, open the repository on GitHub → **Actions** → the latest run → **Artifacts**, and download `heisenBOX-macOS` or `heisenBOX-Windows`. Each package contains an installation guide (`INSTALL-macOS.txt` / `INSTALL-Windows.txt`) and can be passed on as it is. The macOS builds are only ad-hoc signed; distributing them through the App Store or without the quarantine step requires an Apple Developer ID and notarization.
+
+Publishing a GitHub Release with a version tag such as `v1.1.0` builds both packages again and attaches them to the release, with `RELEASE_NOTES.md` as description.
 
 **Offline tests (optional):** `cmake -S . -B build -DHG_BUILD_TESTS=ON && cmake --build build --target HeisenBoxTest`, then run `HeisenBoxTest`. It checks pass-through, the grain cloud, scale quantisation, all presets, parameter fuzzing, state save/restore, morph, undo/redo, dice locks, the mod matrix, the sequencer and MIDI, and renders every preset as a WAV file into `test-output/`.
 
 ## Renaming
-Product name, manufacturer, bundle ID and plugin codes are at the top of `CMakeLists.txt`. The product name in the GUI is drawn by `drawProductName` in `Source/UI.cpp`; the layout lives in `Source/PluginEditor.cpp` (`layoutRoot`).
+Product name, manufacturer, bundle ID, plugin codes and the version are at the top of `CMakeLists.txt`. Raise the version whenever the manufacturer or product name changes, otherwise hosts keep showing the cached name. The product name in the GUI is drawn by `drawProductName` in `Source/UI.cpp`; the layout lives in `Source/PluginEditor.cpp` (`layoutRoot`).
 
 ## Disclaimer
 heisenBOX is inspired by the Heizenbox (SXP). It is an independent project, is not affiliated with SXP and contains no code from the original.

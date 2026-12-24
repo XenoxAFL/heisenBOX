@@ -1,0 +1,29 @@
+heisenBOX – granular buffer effect by Particular-Sound
+https://www.particular-sound.de
+
+INSTALLATION (Windows, 64 bit)
+
+VST3:
+  Copy the folder "heisenBOX.vst3" to
+  C:\Program Files\Common Files\VST3\
+
+CLAP (Bitwig, Reaper, ...):
+  Copy "heisenBOX.clap" to
+  C:\Program Files\Common Files\CLAP\
+  (create the CLAP folder if it does not exist)
+
+Standalone:
+  Start "heisenBOX.exe" directly. Choose your audio device under
+  "Options" in the top left corner.
+
+Then let your DAW rescan its plugins. heisenBOX appears under the
+manufacturer "Particular-Sound".
+
+If Windows shows "Windows protected your PC" when starting the
+standalone version, click "More info" and then "Run anyway". The
+program is not signed with a commercial certificate.
+
+User presets are stored in
+  %APPDATA%\Particular-Sound\heisenBOX\Presets
+
+heisenBOX is free software under the GNU AGPL v3.

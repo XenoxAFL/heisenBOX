@@ -10,7 +10,7 @@ set(BUNDLE_ID         "de.particularsound.heisenbox")
 set(PLUGIN_CODE       "Hbox")
 set(MANUFACTURER_CODE "PtSd")
 
-project(HEISENBOX VERSION 1.0.0 LANGUAGES C CXX)
+project(HEISENBOX VERSION 1.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,8 @@ if(APPLE)
     list(APPEND HG_FORMATS AU)
 endif()
 
+option(HG_COPY_AFTER_BUILD "Install the plugins into the system plugin folders after building" ON)
+
 juce_add_plugin(HeisenBox
     PRODUCT_NAME              "${PRODUCT_NAME}"
     COMPANY_NAME              "${COMPANY_NAME}"
@@ -54,7 +56,7 @@ juce_add_plugin(HeisenBox
     NEEDS_MIDI_OUTPUT         FALSE
     IS_MIDI_EFFECT            FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
-    COPY_PLUGIN_AFTER_BUILD   FALSE
+    COPY_PLUGIN_AFTER_BUILD   ${HG_COPY_AFTER_BUILD}
     VST3_CATEGORIES           Fx Delay
     AU_MAIN_TYPE              kAudioUnitType_MusicEffect
     DESCRIPTION               "Granular buffer effect")
