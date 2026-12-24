@@ -601,6 +601,154 @@ int main (int argc, char** argv)
         p.presets.loadFactory (0);
     }
 
+    // 4c5) FX section (issue #7)
+    {
+        using HB = HeisenBoxProcessor;
+        const int stepLen = 6000;                                         // 1/16 at 120 BPM
+        auto clearFx = [&p] { for (int f = 0; f < (int) hg::NumFx; ++f) for (int st = 0; st < HB::kSteps; ++st) p.setFx (f, st, 0); };
+        auto renderNow = [&] (AudioBuffer<float>& out) { p.prepareToPlay (sr, block); render (p, input, out); };
+        auto relDiffRange = [] (const AudioBuffer<float>& a, const AudioBuffer<float>& b, int from, int to)
+        {
+            double err = 0, ref = 1e-12;
+            for (int i = from; i < to; ++i)
+            {
+                const double d = a.getSample (0, i) - b.getSample (0, i);
+                err += d * d; ref += (double) b.getSample (0, i) * b.getSample (0, i);
+            }
+            return std::sqrt (err / ref);
+        };
+
+        p.presets.loadFactory (0);
+        setP (hg::pid::seqRate, 1.0f);
+        clearFx();
+        const bool paramsOk = p.getParameters().size() <= 96;
+
+        // a) dry by default: empty grid = bit-identical to the input path, effects asleep
+        AudioBuffer<float> plain; renderNow (plain);
+
+        // b) punch-in: Crush full on step 3 only -> differs on step 3, identical elsewhere
+        p.setFx (hg::FxCrush, 2, 2);
+        AudioBuffer<float> crushed; renderNow (crushed);
+        const int bar = 16 * stepLen;
+        const double onStep  = relDiffRange (crushed, plain, bar + 2 * stepLen + 300, bar + 3 * stepLen);
+        const double offStep = relDiffRange (crushed, plain, bar + 5 * stepLen, bar + 15 * stepLen);
+        // half strength = less change than full
+        p.setFx (hg::FxCrush, 2, 1);
+        AudioBuffer<float> half; renderNow (half);
+        const double onHalf = relDiffRange (half, plain, bar + 2 * stepLen + 300, bar + 3 * stepLen);
+        const bool punchOk = onStep > 0.05 && offStep < 1e-6 && onHalf > 0.01 && onHalf < onStep;
+        clearFx();
+
+        // c) throw: Delay on step 1 only; with silence after the step the echoes keep ringing
+        p.setFx (hg::FxDelay, 0, 2);
+        setP (hg::pid::fxDlyMix, 100.0f);
+        AudioBuffer<float> thrown (input);
+        for (int i = stepLen; i < thrown.getNumSamples(); ++i) { thrown.setSample (0, i, 0.0f); thrown.setSample (1, i, 0.0f); }
+        AudioBuffer<float> silentIn (thrown), noFx;
+        clearFx();
+        p.prepareToPlay (sr, block); render (p, silentIn, noFx);
+        p.setFx (hg::FxDelay, 0, 2);
+        AudioBuffer<float> withDelay;
+        p.prepareToPlay (sr, block); render (p, silentIn, withDelay);
+        double tail = 0, tailNoFx = 0;
+        for (int i = stepLen * 3; i < stepLen * 8; ++i) { tail += std::abs (withDelay.getSample (0, i)); tailNoFx += std::abs (noFx.getSample (0, i)); }
+        clearFx();
+        p.setFx (hg::FxReverb, 0, 2);
+        AudioBuffer<float> withReverb;
+        p.prepareToPlay (sr, block); render (p, silentIn, withReverb);
+        double revTail = 0;
+        for (int i = stepLen * 3; i < stepLen * 8; ++i) revTail += std::abs (withReverb.getSample (0, i));
+        const bool throwOk = tail > 50.0 * (tailNoFx + 1e-3) && revTail > 50.0 * (tailNoFx + 1e-3);
+        clearFx();
+        setP (hg::pid::fxDlyMix, 35.0f);
+
+        // d) hold pad: drive at full strength while held, nothing after release
+        p.setFxHold (hg::FxDrive, true);
+        AudioBuffer<float> held; renderNow (held);
+        p.setFxHold (hg::FxDrive, false);
+        AudioBuffer<float> released; renderNow (released);
+        const bool holdOk = relDiffRange (held, plain, (int) sr, (int) sr * 3) > 0.05 && relDiffRange (released, plain, (int) sr, (int) sr * 7) < 1e-6;
+
+        // e) dice FX: grid + knobs change, locked knob kept, one undo reverts the grid
+        auto* mm = MessageManager::getInstance();
+        auto gridString = [&p]
+        {
+            String s;
+            for (int f = 0; f < (int) hg::NumFx; ++f) for (int st = 0; st < HB::kSteps; ++st) s << p.getFx (f, st);
+            return s;
+        };
+        p.toggleLock (hg::pid::fxRevSize);
+        setP (hg::pid::fxRevSize, 12.0f);
+        p.setDiceInclude (HB::DiceFx, true);
+        mm->runDispatchLoopUntil (100);
+        p.undoManager.beginNewTransaction();
+        const auto gridBefore = gridString();
+        p.randomise();
+        mm->runDispatchLoopUntil (100);
+        const auto gridAfter = gridString();
+        const bool lockKept = std::abs (p.apvts.getRawParameterValue (hg::pid::fxRevSize)->load() - 12.0f) < 0.01f;
+        p.undoManager.undo();
+        mm->runDispatchLoopUntil (100);
+        const bool diceOk = gridAfter != gridBefore && gridAfter.containsAnyOf ("12") && lockKept && gridString() == gridBefore;
+        p.toggleLock (hg::pid::fxRevSize);
+        p.setDiceInclude (HB::DiceFx, false);
+
+        // f) state round trip + factory presets start dry
+        clearFx();
+        p.setFx (hg::FxChorus, 7, 1);
+        p.setFx (hg::FxReverb, 15, 2);
+        MemoryBlock mb; p.getStateInformation (mb);
+        clearFx();
+        p.setStateInformation (mb.getData(), (int) mb.getSize());
+        const bool stateOk = p.getFx (hg::FxChorus, 7) == 1 && p.getFx (hg::FxReverb, 15) == 2;
+        p.presets.loadFactory (3);
+        bool presetDry = true;
+        for (int f = 0; f < (int) hg::NumFx; ++f) for (int st = 0; st < HB::kSteps; ++st) presetDry &= p.getFx (f, st) == 0;
+
+        p.presets.loadFactory (0);                                         // measure on the Init sound
+        AudioBuffer<float> initOut;
+        p.prepareToPlay (sr, block);
+        const auto rInit = render (p, input, initOut);
+        float soloMinDb = 100.0f, soloMaxDb = -100.0f;
+        for (int ff = 0; ff < (int) hg::NumFx; ++ff)
+        {
+            clearFx();
+            for (int st = 0; st < HB::kSteps; ++st) p.setFx (ff, st, 2);
+            AudioBuffer<float> one;
+            p.prepareToPlay (sr, block);
+            const auto r1 = render (p, input, one);
+            const float db = Decibels::gainToDecibels (r1.rms / rInit.rms);
+            soloMinDb = jmin (soloMinDb, db); soloMaxDb = jmax (soloMaxDb, db);
+            std::printf ("   %-7s on every step: %+.1f dB vs. dry\n", hg::fx::names[ff].toRawUTF8(), db);
+        }
+        clearFx();
+        // g) worst case: all five effects on every step -> level sane, CPU well below real time
+        for (int f = 0; f < (int) hg::NumFx; ++f) for (int st = 0; st < HB::kSteps; ++st) p.setFx (f, st, 2);
+        setP (hg::pid::fxDlyFb, 90.0f);
+        setP (hg::pid::fxRevSize, 100.0f);
+        AudioBuffer<float> all;
+        const auto t0 = Time::getMillisecondCounterHiRes();
+        p.prepareToPlay (sr, block);
+        const auto rAll = render (p, input, all);
+        const double cpu = (Time::getMillisecondCounterHiRes() - t0) / 1000.0 / (input.getNumSamples() / sr);
+        const float allDb = Decibels::gainToDecibels (rAll.rms / rInit.rms);
+        const bool worstOk = rAll.finite && rAll.peak < 6.0f && cpu < 0.35 && soloMinDb > -6.0f && soloMaxDb < 6.0f
+                          && allDb > -9.0f && allDb < 9.0f;
+        std::printf ("   all FX on every step: %+.1f dB vs. dry, peak %.2f, CPU %.1f %% of real time (this machine, single core)\n",
+                     Decibels::gainToDecibels (rAll.rms / rInit.rms), rAll.peak, cpu * 100.0);
+        clearFx();
+        setP (hg::pid::fxDlyFb, 45.0f);
+        setP (hg::pid::fxRevSize, 60.0f);
+
+        const bool ok = paramsOk && worstOk && punchOk && throwOk && holdOk && diceOk && stateOk && presetDry;
+        std::printf ("[%s] FX section (%d params; crush on step %.3f / half %.3f / other steps %.7f; delay tail %.1f, "
+                     "reverb tail %.1f vs %.4f; hold %d; dice %d; state %d; presets dry %d)\n", ok ? " OK " : "FAIL",
+                     p.getParameters().size(), onStep, onHalf, offStep, tail, revTail, tailNoFx, holdOk, diceOk, stateOk, presetDry);
+        if (! ok) ++failures;
+        clearFx();
+        p.presets.loadFactory (0);
+    }
+
     // 4d) modulation matrix
     {
         p.presets.loadFactory (0);
@@ -760,6 +908,29 @@ int main (int argc, char** argv)
             clickPLock (ed.get());                                             // leave P-LOCK mode
             MessageManager::getInstance()->runDispatchLoopUntil (100);
             for (int st = 0; st < HeisenBoxProcessor::kSteps; ++st) p.clearStepLocks (st);
+            hed->showTab (0);
+        }
+
+        // FX tab snapshot
+        {
+            const int pattern[5][16] = { { 0,0,0,2, 0,0,0,0, 0,0,0,2, 0,0,0,0 }, { 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,2 },
+                                         { 0,0,0,0, 0,1,1,0, 0,0,0,0, 0,0,0,0 }, { 0,0,0,0, 0,0,0,0, 2,0,0,0, 0,0,0,0 },
+                                         { 0,0,0,0, 0,0,0,0, 0,0,0,0, 2,1,0,0 } };
+            for (int f = 0; f < 5; ++f) for (int st = 0; st < 16; ++st) p.setFx (f, st, pattern[f][st]);
+            p.presets.loadFactory (0);
+            for (int f = 0; f < 5; ++f) for (int st = 0; st < 16; ++st) p.setFx (f, st, pattern[f][st]);
+            p.prepareToPlay (sr, block);
+            AudioBuffer<float> fb; render (p, input, fb);
+            writeWav (fb, outDir.getChildFile ("fx-demo.wav"));
+            p.setFxHold (hg::FxCrush, true);
+            { AudioBuffer<float> fb2; render (p, input, fb2); }
+            hed->showTab (3);
+            MessageManager::getInstance()->runDispatchLoopUntil (300);
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            auto f = outDir.getChildFile ("editor-fx.png"); f.deleteFile();
+            if (auto os = f.createOutputStream()) png.writeImageToStream (img, *os);
+            p.setFxHold (hg::FxCrush, false);
+            for (int ff = 0; ff < 5; ++ff) for (int st = 0; st < 16; ++st) p.setFx (ff, st, 0);
             hed->showTab (0);
         }
 

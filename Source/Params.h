@@ -54,6 +54,23 @@ namespace hg::pid
     inline constexpr const char* midiMode    = "midiMode";
     inline constexpr const char* freezeQuant = "freezeQuant";
 
+    // FX section (issue #7)
+    inline constexpr const char* fxDlyTime   = "fxDlyTime";
+    inline constexpr const char* fxDlyFb     = "fxDlyFb";
+    inline constexpr const char* fxDlyMix    = "fxDlyMix";
+    inline constexpr const char* fxRevSize   = "fxRevSize";
+    inline constexpr const char* fxRevTone   = "fxRevTone";
+    inline constexpr const char* fxRevMix    = "fxRevMix";
+    inline constexpr const char* fxCrBits    = "fxCrBits";
+    inline constexpr const char* fxCrRate    = "fxCrRate";
+    inline constexpr const char* fxCrMix     = "fxCrMix";
+    inline constexpr const char* fxDrAmt     = "fxDrAmt";
+    inline constexpr const char* fxDrTone    = "fxDrTone";
+    inline constexpr const char* fxDrMix     = "fxDrMix";
+    inline constexpr const char* fxChRate    = "fxChRate";
+    inline constexpr const char* fxChDepth   = "fxChDepth";
+    inline constexpr const char* fxChMix     = "fxChMix";
+
     inline constexpr int numModSlots = 8;
     inline juce::String modSrc (int i) { return "mod" + juce::String (i + 1) + "Src"; }
     inline juce::String modDst (int i) { return "mod" + juce::String (i + 1) + "Dst"; }
@@ -153,4 +170,22 @@ namespace hg::plock
         for (size_t i = 0; i < ids.size(); ++i) if (id == ids[i]) return (int) i;
         return -1;
     }
+}
+
+namespace hg::fx
+{
+    inline const juce::StringArray names { "Delay", "Reverb", "Crush", "Drive", "Chorus" };
+    // per effect: knob 1, knob 2, mix  (row order = FxIndex in FxChain.h)
+    inline const std::array<std::array<const char*, 3>, 5> paramIds {{
+        {{ pid::fxDlyTime, pid::fxDlyFb,   pid::fxDlyMix }},
+        {{ pid::fxRevSize, pid::fxRevTone, pid::fxRevMix }},
+        {{ pid::fxCrBits,  pid::fxCrRate,  pid::fxCrMix  }},
+        {{ pid::fxDrAmt,   pid::fxDrTone,  pid::fxDrMix  }},
+        {{ pid::fxChRate,  pid::fxChDepth, pid::fxChMix  }} }};
+    inline const std::array<std::array<const char*, 3>, 5> knobLabels {{
+        {{ "Time", "Feedback", "Mix" }}, {{ "Size", "Tone", "Mix" }}, {{ "Bits", "Rate", "Mix" }},
+        {{ "Amount", "Tone", "Mix" }},  {{ "Rate", "Depth", "Mix" }} }};
+    inline const std::array<map::Division, 9> delayDivs {{
+        { "1/32", 0.125 }, { "1/16", 0.25 }, { "1/16D", 0.375 }, { "1/8T", 1.0 / 3.0 }, { "1/8", 0.5 },
+        { "1/8D", 0.75 }, { "1/4", 1.0 }, { "1/4D", 1.5 }, { "1/2", 2.0 } }};
 }
