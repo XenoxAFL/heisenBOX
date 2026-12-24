@@ -81,12 +81,14 @@ The plugins end up in `build/HeisenBox_artefacts/Release/` (VST3, AU, CLAP, Stan
 - macOS: `heisenBOX.vst3` → `~/Library/Audio/Plug-Ins/VST3/`, `heisenBOX.component` → `~/Library/Audio/Plug-Ins/Components/`, `heisenBOX.clap` → `~/Library/Audio/Plug-Ins/CLAP/`
 - Windows: `heisenBOX.vst3` → `C:\Program Files\Common Files\VST3\`, `heisenBOX.clap` → `C:\Program Files\Common Files\CLAP\`
 
+**Logic still shows an old name or version?** macOS caches Audio Units by version number. Quit Logic, delete `~/Library/Caches/AudioUnitCache`, run `killall -9 AudioComponentRegistrar` in Terminal, then open Logic and use *Plug-in Manager → Reset & Rescan Selection* on heisenBOX.
+
 **Prebuilt binaries:** every push runs `.github/workflows/build.yml`, which builds macOS and Windows versions, validates them with pluginval (strictness 10) and offers them under *Actions → latest run → Artifacts*. The macOS builds are only ad-hoc signed, so macOS may warn on first launch (right-click → Open). Distributing them to others requires an Apple Developer ID and notarization.
 
 **Offline tests (optional):** `cmake -S . -B build -DHG_BUILD_TESTS=ON && cmake --build build --target HeisenBoxTest`, then run `HeisenBoxTest`. It checks pass-through, the grain cloud, scale quantisation, all presets, parameter fuzzing, state save/restore, morph, undo/redo, dice locks, the mod matrix, the sequencer and MIDI, and renders every preset as a WAV file into `test-output/`.
 
 ## Renaming
-Product name, manufacturer, bundle ID and plugin codes are at the top of `CMakeLists.txt`. The product name in the GUI is drawn by `drawProductName` in `Source/UI.cpp`; the layout lives in `Source/PluginEditor.cpp` (`layoutRoot`).
+Product name, manufacturer, bundle ID, plugin codes and the version are at the top of `CMakeLists.txt`. Raise the version whenever the manufacturer or product name changes, otherwise hosts keep showing the cached name. The product name in the GUI is drawn by `drawProductName` in `Source/UI.cpp`; the layout lives in `Source/PluginEditor.cpp` (`layoutRoot`).
 
 ## Disclaimer
 heisenBOX is inspired by the Heizenbox (SXP). It is an independent project, is not affiliated with SXP and contains no code from the original.

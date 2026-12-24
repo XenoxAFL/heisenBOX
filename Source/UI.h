@@ -354,7 +354,7 @@ private:
 };
 
 //==============================================================================
-/** Credits overlay, opened by clicking the Particular Sound logo. */
+/** Credits overlay, opened by clicking the Particular-Sound logo. */
 class CreditsOverlay : public juce::Component
 {
 public:
