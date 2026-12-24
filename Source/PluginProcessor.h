@@ -50,6 +50,8 @@ public:
 
     //== editor size: stored per instance (state) and as default for new instances
     int  getSavedEditorWidth (int fallback) const;
+    /** Last output samples for the header oscilloscope (message thread); returns how many were copied. */
+    int  readScope (float* dest, int maxSamples) const;
     void setSavedEditorWidth (int width);
     bool consumeOnsetFlash() { return onsetFlash.exchange (0) != 0; }
 
@@ -120,6 +122,9 @@ private:
     std::vector<MorphEntry> morphTable;
     std::array<std::atomic<float>, kMaxParams> bValues {};
     std::atomic<bool> hasB { false };
+    static constexpr int kScopeSize = 4096;                     // power of two
+    std::array<float, kScopeSize> scopeRing {};
+    std::atomic<int> scopeWrite { 0 };
     std::atomic<float>* morphRaw = nullptr;
     float morphNow = 0.0f;
     void updateMorph();
