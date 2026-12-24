@@ -1,0 +1,28 @@
+heisenBOX – granular buffer effect by Particular-Sound
+https://www.particular-sound.de
+
+INSTALLATION (macOS 12 or newer, Apple Silicon and Intel)
+
+AU (Logic, GarageBand):   copy "heisenBOX.component" to ~/Library/Audio/Plug-Ins/Components/
+VST3 (Ableton, ...):      copy "heisenBOX.vst3"      to ~/Library/Audio/Plug-Ins/VST3/
+CLAP (Bitwig, Reaper):    copy "heisenBOX.clap"      to ~/Library/Audio/Plug-Ins/CLAP/
+Standalone:               copy "heisenBOX.app" to Applications
+
+(In the Finder, press Cmd+Shift+G and type ~/Library/Audio/Plug-Ins to get there.)
+
+The plugin is not signed by Apple. After copying, open Terminal and run:
+
+  xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/heisenBOX.component ~/Library/Audio/Plug-Ins/VST3/heisenBOX.vst3 ~/Library/Audio/Plug-Ins/CLAP/heisenBOX.clap
+
+Then restart your DAW. heisenBOX appears under "Particular-Sound".
+In Logic, insert it as an audio effect, or as a "MIDI-controlled effect" for the MIDI mode.
+
+If Logic still shows an old name or version, quit Logic, run
+
+  killall -9 AudioComponentRegistrar
+
+in Terminal and start Logic again.
+
+User presets are stored in ~/Library/Application Support/Particular-Sound/heisenBOX/Presets/
+
+heisenBOX is free software under the GNU AGPL v3.
