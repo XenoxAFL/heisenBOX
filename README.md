@@ -7,7 +7,7 @@ An open-source homage to the classic *Heizenbox* granulizer by SXP (2005): a sim
 
 <img width="1023" height="884" alt="Bildschirmfoto 2026-12-12 um 22 48 16" src="https://github.com/user-attachments/assets/d50dea1c-bb3c-4481-b994-e35c4d1075df" />
 
-**Download:** ready-to-use packages for macOS and Windows are on the [Releases page](https://github.com/XenoxAFL/heisenBOX/releases/latest).
+**Download:** ready-to-use packages for macOS and Windows are on the [Releases page](https://github.com/XenoxAFL/heisenBOX/releases/latest). On macOS, the installer (`.pkg`) is the easiest way: no Terminal commands needed, see `INSTALL-macOS.txt`.
 
 If you like my work, buy me a coffee: https://buymeacoffee.com/xenox_particularsound
 
@@ -108,7 +108,7 @@ The repository contains a workflow (`.github/workflows/build.yml`) that builds h
 - **macOS:** AU, VST3, CLAP and Standalone as a universal binary (Apple Silicon and Intel)
 - **Windows:** VST3, CLAP and Standalone (64 bit)
 
-Every build is validated with pluginval (strictness 10). After a push, open the repository on GitHub → **Actions** → the latest run → **Artifacts**, and download `heisenBOX-macOS` or `heisenBOX-Windows`. Each package contains an installation guide (`INSTALL-macOS.txt` / `INSTALL-Windows.txt`) and can be passed on as it is. The macOS builds are only ad-hoc signed; distributing them through the App Store or without the quarantine step requires an Apple Developer ID and notarization.
+Every build is validated with pluginval (strictness 10). After a push, open the repository on GitHub → **Actions** → the latest run → **Artifacts**, and download `heisenBOX-macOS`, `heisenBOX-macOS-Installer` (the `.pkg`, built by `tools/make-installer-macos.sh`) or `heisenBOX-Windows`. Each package contains an installation guide (`INSTALL-macOS.txt` / `INSTALL-Windows.txt`) and can be passed on as it is. The macOS builds are only ad-hoc signed; distributing them through the App Store or without the quarantine step requires an Apple Developer ID and notarization.
 
 Publishing a GitHub Release with a version tag such as `v1.1.0` builds both packages again and attaches them to the release, with `RELEASE_NOTES.md` as description.
 

@@ -3,6 +3,30 @@ https://www.particular-sound.de
 
 INSTALLATION (macOS 12 or newer, Apple Silicon and Intel)
 
+The easy way: the installer (heisenBOX-macOS.pkg)
+--------------------------------------------------
+
+1. Double-click heisenBOX-macOS.pkg.
+2. heisenBOX is not signed by Apple, so macOS says it cannot check the developer.
+   Click "Done" (or "OK"), open System Settings -> Privacy & Security, scroll down
+   and click "Open Anyway" next to the message about heisenBOX-macOS.pkg.
+   Confirm with your password. This is needed only once.
+3. Follow the installer. Under "Customize" you can leave out formats you don't need.
+   It installs for all users:
+     AU (Logic, GarageBand)   /Library/Audio/Plug-Ins/Components
+     VST3 (Ableton, ...)      /Library/Audio/Plug-Ins/VST3
+     CLAP (Bitwig, Reaper)    /Library/Audio/Plug-Ins/CLAP
+     Standalone               /Applications
+4. Restart your DAW. heisenBOX appears under "Particular-Sound".
+
+No Terminal commands are needed with the installer.
+If you copied heisenBOX by hand before, delete the old copies in your own
+~/Library/Audio/Plug-Ins folders, so your DAW does not find two versions.
+
+
+By hand: the zip package
+------------------------
+
 AU (Logic, GarageBand):   copy "heisenBOX.component" to ~/Library/Audio/Plug-Ins/Components/
 VST3 (Ableton, ...):      copy "heisenBOX.vst3"      to ~/Library/Audio/Plug-Ins/VST3/
 CLAP (Bitwig, Reaper):    copy "heisenBOX.clap"      to ~/Library/Audio/Plug-Ins/CLAP/
@@ -15,7 +39,9 @@ The plugin is not signed by Apple. After copying, open Terminal and run:
   xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/heisenBOX.component ~/Library/Audio/Plug-Ins/VST3/heisenBOX.vst3 ~/Library/Audio/Plug-Ins/CLAP/heisenBOX.clap
 
 Then restart your DAW. heisenBOX appears under "Particular-Sound".
-In Logic, insert it as an audio effect, or as a "MIDI-controlled effect" for the MIDI mode.
+
+
+In Logic, insert heisenBOX as an audio effect, or as a "MIDI-controlled effect" for the MIDI mode.
 
 If Logic still shows an old name or version, quit Logic, run
 

@@ -1,5 +1,6 @@
 # Builds heisenBOX for macOS (AU, VST3, CLAP, Standalone; universal binary for
 # Apple Silicon and Intel) and Windows (VST3, CLAP, Standalone).
+# macOS also gets an installer (heisenBOX-macOS.pkg, tools/make-installer-macos.sh).
 # The finished packages appear as downloadable "artifacts" on the run's page
 # (GitHub -> Actions -> the run -> section "Artifacts").
 # Publishing a GitHub Release with a version tag such as v1.1.0 (or pushing
@@ -65,6 +66,18 @@ jobs:
           $PV --strictness-level 10 --validate-in-process --timeout-ms 300000 \
               --validate "build/HeisenBox_artefacts/Release/VST3/heisenBOX.vst3"
 
+      - name: Installer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          version=$(sed -n 's/^project(HEISENBOX VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          tools/make-installer-macos.sh build/HeisenBox_artefacts/Release "$version" heisenBOX-macOS.pkg
+
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: heisenBOX-macOS-Installer
+          path: heisenBOX-macOS.pkg
+
       - name: Package
         shell: bash
         run: |
@@ -108,13 +121,14 @@ jobs:
           cd dist
           (cd heisenBOX-Windows && zip -qr "../heisenBOX-${GITHUB_REF_NAME}-Windows.zip" .)
           mv heisenBOX-macOS/heisenBOX-macOS.zip "heisenBOX-${GITHUB_REF_NAME}-macOS.zip"
+          mv heisenBOX-macOS-Installer/heisenBOX-macOS.pkg "heisenBOX-${GITHUB_REF_NAME}-macOS.pkg"
           ls -la
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          files="dist/heisenBOX-${GITHUB_REF_NAME}-Windows.zip dist/heisenBOX-${GITHUB_REF_NAME}-macOS.zip"
+          files="dist/heisenBOX-${GITHUB_REF_NAME}-Windows.zip dist/heisenBOX-${GITHUB_REF_NAME}-macOS.zip dist/heisenBOX-${GITHUB_REF_NAME}-macOS.pkg"
           # release created by hand on github.com: just attach the packages
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" $files --clobber
