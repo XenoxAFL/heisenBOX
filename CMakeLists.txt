@@ -68,9 +68,9 @@ list(SORT HG_FACTORY_PRESETS)
 juce_add_binary_data(HeisenBoxData SOURCES
     ${HG_FACTORY_PRESETS}
     Resources/Logo.png
-    Resources/Montserrat-Medium.ttf
-    Resources/Montserrat-SemiBold.ttf
-    Resources/Montserrat-Bold.ttf)
+    Resources/BarlowSemiCondensed-Medium.ttf
+    Resources/BarlowSemiCondensed-SemiBold.ttf
+    Resources/BarlowSemiCondensed-Bold.ttf)
 
 target_sources(HeisenBox PRIVATE
     Source/PluginProcessor.cpp

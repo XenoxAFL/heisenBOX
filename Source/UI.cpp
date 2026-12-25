@@ -9,9 +9,9 @@ namespace
 {
     juce::Typeface::Ptr typeface (Weight w)
     {
-        static juce::Typeface::Ptr medium = juce::Typeface::createSystemTypefaceFor (BinaryData::MontserratMedium_ttf, BinaryData::MontserratMedium_ttfSize);
-        static juce::Typeface::Ptr semi   = juce::Typeface::createSystemTypefaceFor (BinaryData::MontserratSemiBold_ttf, BinaryData::MontserratSemiBold_ttfSize);
-        static juce::Typeface::Ptr bold   = juce::Typeface::createSystemTypefaceFor (BinaryData::MontserratBold_ttf, BinaryData::MontserratBold_ttfSize);
+        static juce::Typeface::Ptr medium = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedMedium_ttf, BinaryData::BarlowSemiCondensedMedium_ttfSize);
+        static juce::Typeface::Ptr semi   = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedSemiBold_ttf, BinaryData::BarlowSemiCondensedSemiBold_ttfSize);
+        static juce::Typeface::Ptr bold   = juce::Typeface::createSystemTypefaceFor (BinaryData::BarlowSemiCondensedBold_ttf, BinaryData::BarlowSemiCondensedBold_ttfSize);
         switch (w)
         {
             case Weight::Bold:     return bold;
@@ -231,46 +231,121 @@ LookAndFeel::LookAndFeel()
 }
 
 void LookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
-                                    float start, float end, juce::Slider& s)
+                                            float start, float end, juce::Slider& s)
 {
+    // Geraendelter Metallknopf (aus dem Entwurf "Sonnenfinsternis") mit LED-Kranz,
+    // dunkle Kappe mit Licht von oben links, leuchtende Zeigerlinie in der Akzentfarbe.
     using namespace juce;
-    const auto bounds = Rectangle<int> (x, y, w, h).toFloat().reduced (2.0f);
+    const auto accent = col::accent, accentHi = col::accentHi, faint = col::dim;
+    const auto bounds = Rectangle<int> (x, y, w, h).toFloat().reduced (1.0f);
     const float r = jmin (bounds.getWidth(), bounds.getHeight()) / 2.0f;
     const auto c = bounds.getCentre();
     const float angle = start + pos * (end - start);
-    const float lw = 3.0f;
-    const float arcR = r - lw * 0.5f;
+    const auto ac = s.isEnabled() ? accent : faint;
 
-    Path trackArc;
-    trackArc.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, start, end, true);
-    g.setColour (col::track);
-    g.strokePath (trackArc, PathStrokeType (lw, PathStrokeType::curved, PathStrokeType::rounded));
+    // --- LED-Kranz. Leuchtet vom Startwert (bei +/- Reglern von 0) bis zum Wert.
+    //     "glow" (0..1, vom Editor gesetzt) laesst die leuchtenden LEDs mit dem Klang aufgluehen,
+    //     ausgeschaltete LEDs glimmen kurz nach.
+    const bool rangeBipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
+    const bool bipolar = rangeBipolar || (bool) s.getProperties().getWithDefault ("bipolar", false);
+    const float zeroPos = ! bipolar ? 0.0f
+                        : (rangeBipolar ? (float) ((0.0 - s.getMinimum()) / (s.getMaximum() - s.getMinimum())) : 0.5f);
+    const float lo = jmin (zeroPos, pos), hi = jmax (zeroPos, pos);
+    const float glow = jlimit (0.0f, 1.0f, (float) s.getProperties().getWithDefault ("glow", 0.5));
+    // kleine Regler (outSIDer): weniger und kleinere LEDs, damit sie sich nicht beruehren
+    const bool small = r < 30.0f;
+    const int n = r > 50.0f ? 31 : (small ? 15 : 21);
+    const float lr = r > 50.0f ? 2.6f : (small ? 1.6f : 2.2f);
+    const float ringR = small ? r - 3.0f : r - 4.5f;
 
-    const bool bipolar = (s.getMinimum() < 0.0 && s.getMaximum() > 0.0) || (bool) s.getProperties().getWithDefault ("bipolar", false);
-    const float zero = (s.getMinimum() < 0.0 && s.getMaximum() > 0.0)
-                           ? (float) ((0.0 - s.getMinimum()) / (s.getMaximum() - s.getMinimum())) : 0.5f;
-    const float from = bipolar ? start + zero * (end - start) : start;
-    if (std::abs (angle - from) > 0.001f)
+
+    const int tip = roundToInt (pos * (float) (n - 1));
+    for (int i = 0; i < n; ++i)
     {
-        Path valueArc;
-        valueArc.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, jmin (from, angle), jmax (from, angle), true);
-        g.setColour (s.isEnabled() ? col::accent : col::dim);
-        g.strokePath (valueArc, PathStrokeType (lw, PathStrokeType::curved, PathStrokeType::rounded));
+        const float t = (float) i / (float) (n - 1);
+        const bool on = s.isEnabled() && t >= lo - 0.0001f && t <= hi + 0.0001f;
+        const float lv = on ? 1.0f : 0.0f;
+
+        const float a = start + (end - start) * t;
+        const auto p = c + Point<float> (std::sin (a), -std::cos (a)) * ringR;
+        const auto led = Rectangle<float> (lr * 2.0f, lr * 2.0f).withCentre (p);
+        g.setColour (Colours::black.withAlpha (0.85f));
+        g.fillEllipse (led.expanded (1.0f));
+        g.setColour (Colour (0xff1c1c1c));
+        g.fillEllipse (led);
+        g.setColour (Colours::white.withAlpha (0.06f));
+        g.drawEllipse (led, 0.6f);
+
+        if (lv > 0.0f)
+        {
+            // leuchtende LED: Grundhelligkeit, mit dem Klang heller; die Spitze etwas mehr
+            // Verlauf: je weiter eine LED vom Start entfernt ist, desto staerker reagiert sie
+            const float span = jmax (0.0001f, hi - lo);
+            const float w = jlimit (0.0f, 1.0f, std::abs (t - (zeroPos >= pos ? hi : lo)) / span);
+            const float wg = glow * (0.15f + 0.85f * w * w);
+            const float boost = on ? (0.42f + 0.58f * wg + (i == tip ? 0.10f : 0.0f)) : 0.40f;
+            const float k = jmin (1.0f, lv * boost);
+            g.setColour (ac.withAlpha (k * (0.04f + 0.30f * wg)));
+            g.fillEllipse (led.withSizeKeepingCentre (lr * (3.6f + 2.6f * wg), lr * (3.6f + 2.6f * wg)));
+            g.setColour (ac.withAlpha (k));
+            g.fillEllipse (led);
+            g.setColour (accentHi.withAlpha (k * (0.40f + 0.6f * wg)));
+            g.fillEllipse (Rectangle<float> (lr * 0.9f, lr * 0.9f).withCentre (p.translated (-0.3f, -0.3f)));
+        }
     }
 
-    // body
-    const float br = r - lw - 4.0f;
-    auto body = Rectangle<float> (br * 2.0f, br * 2.0f).withCentre (c);
-    g.setGradientFill (ColourGradient (Colour (0xff2a2a2a), c.x, body.getY(), Colour (0xff161616), c.x, body.getBottom(), false));
-    g.fillEllipse (body);
-    g.setColour (Colour (0xff333333));
-    g.drawEllipse (body, 1.0f);
+    const float kr = small ? r - 7.0f : r - 12.0f;   // Aussenradius des Knopfs
+    if (kr < 6.0f)
+        return;
 
-    // pointer
-    Path p;
-    p.addRoundedRectangle (-1.25f, -br + 3.0f, 2.5f, br * 0.45f, 1.25f);
-    g.setColour (col::text);
-    g.fillPath (p, AffineTransform::rotation (angle).translated (c));
+    // --- weicher Schatten nach unten
+    for (int i = 4; i >= 1; --i)
+    {
+        g.setColour (Colours::black.withAlpha (0.10f));
+        g.fillEllipse (Rectangle<float> ((kr + (float) i * 1.6f) * 2.0f, (kr + (float) i * 1.6f) * 2.0f).withCentre (c.translated (1.0f, 3.5f)));
+    }
+
+    // --- Raendelrand
+    g.setGradientFill (ColourGradient (Colour (0xff3a3a3c), c.x - kr, c.y - kr, Colour (0xff101011), c.x + kr, c.y + kr, false));
+    g.fillEllipse (Rectangle<float> (kr * 2.0f, kr * 2.0f).withCentre (c));
+    const int notches = kr > 30.0f ? 60 : 44;
+    const float lightAngle = -2.3f;        // Licht von oben links
+    for (int i = 0; i < notches; ++i)
+    {
+        const float a = MathConstants<float>::twoPi * (float) i / (float) notches;
+        const float lit = 0.5f + 0.5f * std::cos (a - lightAngle - MathConstants<float>::halfPi);
+        const Point<float> d (std::cos (a), std::sin (a));
+        g.setColour (Colour (0xffbdbdbd).withAlpha (0.10f + 0.45f * lit));
+        g.drawLine ({ c + d * (kr * 0.84f), c + d * (kr - 0.8f) }, 1.0f);
+    }
+    g.setColour (Colours::black);
+    g.drawEllipse (Rectangle<float> (kr * 2.0f, kr * 2.0f).withCentre (c), 1.0f);
+
+    // --- Kappe
+    const float cr = kr * 0.80f;
+    auto cap = Rectangle<float> (cr * 2.0f, cr * 2.0f).withCentre (c);
+    g.setGradientFill (ColourGradient (Colour (0xff3d3d40), c.x - cr * 0.45f, c.y - cr * 0.55f,
+                                       Colour (0xff0e0e0f), c.x + cr * 0.6f, c.y + cr * 0.9f, true));
+    g.fillEllipse (cap);
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.10f), c.x - cr * 0.3f, c.y - cr * 0.6f,
+                                       Colours::transparentWhite, c.x - cr * 0.3f, c.y + cr * 0.1f, false));
+    g.fillEllipse (cap.reduced (cr * 0.12f).translated (-cr * 0.08f, -cr * 0.10f));
+    g.setColour (Colours::black.withAlpha (0.9f));
+    g.drawEllipse (cap, 1.0f);
+    g.setColour (Colours::white.withAlpha (0.07f));
+    g.drawEllipse (cap.reduced (1.2f).translated (0.0f, -0.4f), 0.8f);
+
+    // --- leuchtende Zeigerlinie (eingravierte Rille)
+    const Point<float> d (std::sin (angle), -std::cos (angle));
+    const Line<float> ptr (c + d * (cr * 0.30f), c + d * (cr * 0.88f));
+    g.setColour (Colours::black.withAlpha (0.8f));
+    g.drawLine (ptr, 4.0f);
+    g.setColour (ac.withAlpha (0.22f));
+    g.drawLine (ptr, 6.5f);
+    g.setColour (ac);
+    g.drawLine (ptr, 2.4f);
+    g.setColour (accentHi.withAlpha (s.isEnabled() ? 0.8f : 0.0f));
+    g.drawLine (ptr, 0.9f);
 }
 
 void LookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
@@ -1834,7 +1909,7 @@ void CreditsOverlay::paint (juce::Graphics& g)
     y += 10.0f;
     line ("POWERED BY", captionFont(), col::label, 20.0f);
     line (juce::String::fromUTF8 ("JUCE 8 \xe2\x80\x93 Raw Material Software (AGPLv3)  \xc2\xb7  clap-juce-extensions (MIT)"), small, col::label, 18.0f);
-    line (juce::String::fromUTF8 ("Montserrat \xe2\x80\x93 Julieta Ulanovsky and contributors (SIL OFL 1.1)"), small, col::label, 18.0f);
+    line (juce::String::fromUTF8 ("Barlow \xe2\x80\x93 Jeremy Tribby (SIL OFL 1.1)"), small, col::label, 18.0f);
     line (juce::String::fromUTF8 ("VST is a trademark of Steinberg Media Technologies GmbH  \xc2\xb7  v") + JucePlugin_VersionString,
           small, col::dim.brighter (0.2f), 18.0f);
 }

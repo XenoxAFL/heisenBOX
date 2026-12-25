@@ -124,5 +124,5 @@ heisenBOX is inspired by the Heizenbox (SXP). It is an independent project, is n
 - heisenBOX: **GNU AGPL-3.0** (open source, intended as a non-commercial project)
 - JUCE 8: AGPLv3
 - clap-juce-extensions: MIT
-- Montserrat font: SIL Open Font License (`Resources/Montserrat-OFL.txt`)
+- Barlow Semi Condensed font: SIL Open Font License (`Resources/Barlow-OFL.txt`)
 - VST is a trademark of Steinberg Media Technologies GmbH

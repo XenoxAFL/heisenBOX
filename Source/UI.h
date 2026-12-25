@@ -10,7 +10,7 @@ namespace hg::ui
 //==============================================================================
 namespace col
 {
-    // Particular-Sound design language (identical to outSIDer)
+    // Particular-Sound design language (new look like eCLIPse: copper red, Barlow, no panel screws)
     inline const juce::Colour bg         { 0xff0a0a0a };
     inline const juce::Colour panel      { 0xff131313 };
     inline const juce::Colour border     { 0xff222222 };   // panel border
@@ -21,8 +21,8 @@ namespace col
     inline const juce::Colour segSel     { 0xff363636 };   // pill on
     inline const juce::Colour knob       { 0xff222222 };
     inline const juce::Colour track      { 0xff272727 };
-    inline const juce::Colour accent     { 0xffe8954a };
-    inline const juce::Colour accentHi   { 0xfff2b47a };
+    inline const juce::Colour accent     { 0xffe05c3d };   // copper red (like eCLIPse)
+    inline const juce::Colour accentHi   { 0xffff9f80 };
     inline const juce::Colour label      { 0xff8e8e8e };   // dim text
     inline const juce::Colour dim        { 0xff4a4a4a };   // faint text
     inline const juce::Colour text       { 0xffededed };
@@ -35,8 +35,8 @@ inline juce::Font valueFont()   { return font (Weight::SemiBold, 12.5f, 0.04f); 
 void drawSpaced (juce::Graphics&, const juce::String& text, juce::Rectangle<float> area,
                  juce::Justification just, const juce::Font& f);
 
-/** Dark brushed-metal panel with screws (outSIDer PanelBox). */
-void drawPanel (juce::Graphics&, juce::Rectangle<float> r, float radius = 14.0f, bool screws = true);
+/** Dark brushed-metal panel (screws optional, off in the new look). */
+void drawPanel (juce::Graphics&, juce::Rectangle<float> r, float radius = 14.0f, bool screws = false);
 void drawScrew (juce::Graphics&, juce::Point<float> centre, float radius, float angle);
 /** Recessed area (well) with an inner shadow at the top edge. */
 void drawWell (juce::Graphics&, juce::Rectangle<float> r, float corner);
