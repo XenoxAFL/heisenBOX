@@ -629,6 +629,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeisenBoxProcessor::createLa
         AudioParameterFloatAttributes().withLabel ("st").withStringFromValueFunction ([] (float x, int)
         {
             auto r = std::round (x * 10.0f) / 10.0f;
+            if (r == 0.0f) r = 0.0f;   // no "-0 st" for tiny negative values
             return (r > 0 ? "+" : "") + String (r, std::abs (r - std::round (r)) < 0.05f ? 0 : 1) + " st";
         })));
 
@@ -699,7 +700,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout HeisenBoxProcessor::createLa
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { pid::output, v }, "Output",
         NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f,
         AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float x, int)
-        { return (x > 0.05f ? "+" : "") + String (x, 1) + " dB"; })));
+        { if (std::abs (x) < 0.05f) x = 0.0f;   // no "-0.0 dB"
+          return (x > 0.05f ? "+" : "") + String (x, 1) + " dB"; })));
 
     // ---- cloud / space
     layout.add (std::make_unique<AudioParameterInt> (ParameterID { pid::density, v }, "Density", 1, 16, 1));

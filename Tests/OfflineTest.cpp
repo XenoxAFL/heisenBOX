@@ -854,6 +854,20 @@ int main (int argc, char** argv)
         setP (hg::pid::midiMode, 0.0f);
     }
 
+    // 4b) value texts: no "-0" for tiny negative values
+    {
+        HeisenBoxProcessor pt;
+        auto* pitch = pt.apvts.getParameter (hg::pid::pitch);
+        auto* out   = pt.apvts.getParameter (hg::pid::output);
+        const auto t1 = pitch->getText (pitch->convertTo0to1 (-0.004f), 0);
+        const auto t2 = pitch->getText (pitch->convertTo0to1 (-2.0f), 0);
+        const auto t3 = out->getText (out->convertTo0to1 (-0.02f), 0);
+        const bool ok = t1 == "0 st" && t2 == "-2 st" && t3 == "0.0 dB";
+        std::printf ("[%s] value texts without \"-0\" (%s, %s, %s)\n", ok ? " OK " : "FAIL",
+                     t1.toRawUTF8(), t2.toRawUTF8(), t3.toRawUTF8());
+        if (! ok) ++failures;
+    }
+
     // 5) optional editor snapshot
     if (argc > 1 && String (argv[1]) == "--snapshot")
     {
